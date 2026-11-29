@@ -1,0 +1,377 @@
+const views = {
+  login: document.querySelector("#login-view"),
+  register: document.querySelector("#register-view"),
+  dashboard: document.querySelector("#dashboard-view"),
+  admin: document.querySelector("#admin-view"),
+  officer: document.querySelector("#officer-view"),
+  candidate: document.querySelector("#candidate-view"),
+  ballot: document.querySelector("#ballot-view"),
+  receipt: document.querySelector("#receipt-view"),
+};
+const tokenKey = "votex_access_token";
+let accessToken = sessionStorage.getItem(tokenKey);
+let currentElection = null;
+let currentUser = null;
+
+function showView(name) {
+  Object.entries(views).forEach(([key, element]) => {
+    element.classList.toggle("hidden", key !== name);
+  });
+}
+
+function setMessage(element, message, isError = false) {
+  element.textContent = message;
+  element.classList.toggle("error", isError);
+}
+
+async function api(path, options = {}) {
+  const headers = new Headers(options.headers || {});
+  if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
+  if (options.body) headers.set("Content-Type", "application/json");
+  const response = await fetch(path, { ...options, headers });
+  if (response.status === 401 && accessToken) {
+    signOut();
+    throw new Error("Your session expired. Please sign in again.");
+  }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.detail || "The request could not be completed.");
+  return data;
+}
+
+function signOut() {
+  accessToken = null;
+  currentUser = null;
+  sessionStorage.removeItem(tokenKey);
+  document.querySelector("#user-name").textContent = "";
+  document.querySelector("#logout-button").classList.add("hidden");
+  document.querySelector("#admin-button").classList.add("hidden");
+  showView("login");
+}
+
+function formatDate(value) {
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(new Date(value));
+}
+
+async function loadElections() {
+  const list = document.querySelector("#election-list");
+  const message = document.querySelector("#dashboard-message");
+  list.replaceChildren();
+  setMessage(message, "");
+  try {
+    const elections = await api("/api/elections");
+    if (!elections.length) {
+      const empty = document.createElement("div");
+      empty.className = "empty-state";
+      empty.textContent = "There are no elections available for your organization yet.";
+      list.append(empty);
+      return;
+    }
+    elections.forEach((election) => list.append(createElectionCard(election)));
+  } catch (error) {
+    setMessage(message, error.message, true);
+  }
+}
+
+function createElectionCard(election) {
+  const card = document.createElement("article");
+  card.className = "election-card";
+  const top = document.createElement("div");
+  top.className = "election-card-top";
+  const pill = document.createElement("span");
+  pill.className = `pill${election.status === "scheduled" ? " pill-scheduled" : ""}${election.status === "closed" ? " pill-closed" : ""}`;
+  pill.textContent = election.status;
+  top.append(pill);
+
+  const title = document.createElement("h2");
+  title.textContent = election.title;
+  const description = document.createElement("p");
+  description.textContent = election.description || "No election description provided.";
+  const dates = document.createElement("div");
+  dates.className = "election-meta";
+  dates.textContent = `Voting: ${formatDate(election.start_time)} – ${formatDate(election.end_time)}`;
+  const button = document.createElement("button");
+  button.className = "button button-primary card-action";
+  button.type = "button";
+  if (election.has_voted) {
+    button.textContent = "Ballot submitted";
+    button.disabled = true;
+  } else if (election.status !== "active") {
+    button.textContent = election.status === "closed" ? "Voting closed" : "Not open yet";
+    button.disabled = true;
+  } else {
+    button.textContent = "View ballot  →";
+    button.addEventListener("click", () => openBallot(election));
+  }
+  card.append(top, title, description, dates, button);
+  return card;
+}
+
+async function openBallot(election) {
+  currentElection = election;
+  document.querySelector("#ballot-title").textContent = election.title;
+  document.querySelector("#ballot-description").textContent = election.description || "";
+  const positions = document.querySelector("#position-list");
+  positions.replaceChildren();
+  setMessage(document.querySelector("#ballot-error"), "");
+  showView("ballot");
+  try {
+    const candidates = await api(`/api/elections/${encodeURIComponent(election.id)}/candidates`);
+    const grouped = new Map();
+    candidates.forEach((candidate) => {
+      if (!grouped.has(candidate.position)) grouped.set(candidate.position, []);
+      grouped.get(candidate.position).push(candidate);
+    });
+    if (!grouped.size) {
+      positions.textContent = "No approved candidates are available for this election.";
+      document.querySelector("#submit-ballot").disabled = true;
+      return;
+    }
+    document.querySelector("#submit-ballot").disabled = false;
+    for (const [position, nominees] of grouped) {
+      positions.append(createPositionCard(position, nominees));
+    }
+  } catch (error) {
+    setMessage(document.querySelector("#ballot-error"), error.message, true);
+  }
+}
+
+function createPositionCard(position, nominees) {
+  const section = document.createElement("section");
+  section.className = "position-card";
+  const heading = document.createElement("h2");
+  heading.className = "position-title";
+  heading.textContent = position;
+  section.append(heading);
+  nominees.forEach((candidate) => {
+    const label = document.createElement("label");
+    label.className = "candidate-option";
+    const input = document.createElement("input");
+    input.type = "radio";
+    input.name = `position-${position}`;
+    input.value = candidate.id;
+    input.required = true;
+    const content = document.createElement("span");
+    const name = document.createElement("span");
+    name.className = "candidate-name";
+    name.textContent = candidate.full_name;
+    const details = document.createElement("span");
+    details.className = "candidate-details";
+    details.textContent = [candidate.biography, candidate.manifesto].filter(Boolean).join(" — ");
+    content.append(name, details);
+    label.append(input, content);
+    section.append(label);
+  });
+  return section;
+}
+
+document.querySelector("#login-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const error = document.querySelector("#login-error");
+  setMessage(error, "");
+  const button = event.currentTarget.querySelector("button[type=submit]");
+  button.disabled = true;
+  try {
+    const credentials = Object.fromEntries(new FormData(event.currentTarget));
+    const result = await api("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify(credentials),
+    });
+    accessToken = result.access_token;
+    sessionStorage.setItem(tokenKey, accessToken);
+    await startSession();
+  } catch (requestError) {
+    setMessage(error, requestError.message, true);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+document.querySelector("#ballot-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!currentElection) return;
+  const error = document.querySelector("#ballot-error");
+  setMessage(error, "");
+  const selections = {};
+  document.querySelectorAll("#position-list .position-card").forEach((section) => {
+    const position = section.querySelector(".position-title").textContent;
+    const selected = section.querySelector("input:checked");
+    if (selected) selections[position] = selected.value;
+  });
+  const button = document.querySelector("#submit-ballot");
+  button.disabled = true;
+  try {
+    const receipt = await api(`/api/elections/${encodeURIComponent(currentElection.id)}/ballots`, {
+      method: "POST",
+      body: JSON.stringify({ selections }),
+    });
+    document.querySelector("#receipt-reference").textContent = receipt.reference;
+    showView("receipt");
+  } catch (requestError) {
+    setMessage(error, requestError.message, true);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+async function startSession() {
+  currentUser = await api("/api/me");
+  document.querySelector("#user-name").textContent = currentUser.full_name;
+  document.querySelector("#logout-button").classList.remove("hidden");
+  const adminButton = document.querySelector("#admin-button");
+  if (currentUser.role === "super_admin") {
+    adminButton.classList.remove("hidden");
+    await loadAdministration();
+  } else if (currentUser.role === "election_officer") {
+    adminButton.classList.add("hidden");
+    await loadOfficerDashboard();
+  } else if (currentUser.role === "candidate") {
+    adminButton.classList.add("hidden");
+    showView("candidate");
+  } else {
+    adminButton.classList.add("hidden");
+    showView("dashboard");
+    await loadElections();
+  }
+}
+
+async function loadAdministration() {
+  showView("admin");
+  const message = document.querySelector("#admin-message");
+  setMessage(message, "");
+  try {
+    const [stats, organizations, users] = await Promise.all([
+      api("/api/admin/stats"),
+      api("/api/admin/organizations"),
+      api("/api/admin/users"),
+    ]);
+    const statGrid = document.querySelector("#admin-stats");
+    statGrid.replaceChildren();
+    Object.entries(stats).forEach(([key, value]) => {
+      const card = document.createElement("article");
+      card.className = "admin-stat";
+      const label = document.createElement("span");
+      label.textContent = key.replaceAll("_", " ");
+      const strong = document.createElement("strong");
+      strong.textContent = value;
+      card.append(label, strong);
+      statGrid.append(card);
+    });
+    const organizationList = document.querySelector("#organization-list");
+    organizationList.replaceChildren();
+    organizations.forEach((organization) => {
+      const row = document.createElement("div");
+      row.className = "admin-row";
+      row.innerHTML = `<strong>${escapeHtml(organization.name)}</strong><small>${escapeHtml(organization.slug)}</small>`;
+      organizationList.append(row);
+    });
+    const userList = document.querySelector("#admin-user-list");
+    userList.replaceChildren();
+    users.slice(0, 20).forEach((item) => {
+      const row = document.createElement("div");
+      row.className = "admin-row";
+      row.innerHTML = `<strong>${escapeHtml(item.full_name)}</strong><small>${escapeHtml(item.role)}</small>`;
+      userList.append(row);
+    });
+  } catch (error) {
+    setMessage(message, error.message, true);
+  }
+}
+
+function escapeHtml(value) {
+  const element = document.createElement("span");
+  element.textContent = value ?? "";
+  return element.innerHTML;
+}
+
+async function loadOfficerDashboard() {
+  showView("officer");
+  if (currentUser?.organization_id) {
+    document.querySelector("#officer-org-id").value = currentUser.organization_id;
+  }
+  const message = document.querySelector("#officer-message");
+  setMessage(message, "");
+  try {
+    const elections = await api("/api/elections");
+    const list = document.querySelector("#officer-election-list");
+    list.replaceChildren();
+    if (!elections.length) {
+      list.textContent = "No elections have been created.";
+      return;
+    }
+    elections.forEach((election) => {
+      const row = document.createElement("div");
+      row.className = "admin-row";
+      row.innerHTML = `<strong>${escapeHtml(election.title)}</strong><small>${escapeHtml(election.status)}</small>`;
+      list.append(row);
+    });
+  } catch (error) {
+    setMessage(message, error.message, true);
+  }
+}
+
+document.querySelector("#show-register").addEventListener("click", () => showView("register"));
+document.querySelector("#show-login").addEventListener("click", () => showView("login"));
+
+document.querySelector("#register-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const error = document.querySelector("#register-error");
+  setMessage(error, "");
+  const button = event.currentTarget.querySelector("button[type=submit]");
+  button.disabled = true;
+  try {
+    const payload = Object.fromEntries(new FormData(event.currentTarget));
+    await api("/api/auth/register", { method: "POST", body: JSON.stringify(payload) });
+    setMessage(error, "Account created. Sign in to continue.");
+    event.currentTarget.reset();
+  } catch (requestError) {
+    setMessage(error, requestError.message, true);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+document.querySelector("#officer-election-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const message = document.querySelector("#officer-message");
+  setMessage(message, "");
+  const formData = Object.fromEntries(new FormData(event.currentTarget));
+  try {
+    formData.start_time = new Date(formData.start_time).toISOString();
+    formData.end_time = new Date(formData.end_time).toISOString();
+    await api("/api/elections", { method: "POST", body: JSON.stringify(formData) });
+    event.currentTarget.reset();
+    await loadOfficerDashboard();
+  } catch (error) {
+    setMessage(message, error.message, true);
+  }
+});
+
+document.querySelector("#logout-button").addEventListener("click", signOut);
+document.querySelector("#admin-button").addEventListener("click", loadAdministration);
+document.querySelector("#admin-back-button").addEventListener("click", () => showView("dashboard"));
+document.querySelector("#organization-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const message = document.querySelector("#admin-message");
+  const formData = Object.fromEntries(new FormData(event.currentTarget));
+  try {
+    await api("/api/admin/organizations", { method: "POST", body: JSON.stringify(formData) });
+    event.currentTarget.reset();
+    await loadAdministration();
+  } catch (error) {
+    setMessage(message, error.message, true);
+  }
+});
+document.querySelector("#back-button").addEventListener("click", () => showView("dashboard"));
+document.querySelector("#receipt-done").addEventListener("click", async () => {
+  showView("dashboard");
+  await loadElections();
+});
+
+if (accessToken) {
+  startSession().catch(() => signOut());
+} else {
+  showView("login");
+}

@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#101b2d">
+    <title>Votex | Online Voting</title>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="Votex home">
+        <span class="brand-mark">V</span>
+        <span>votex</span>
+      </a>
+      <div class="topbar-right">
+        <span id="user-name" class="user-name"></span>
+        <button id="admin-button" class="button button-quiet hidden" type="button">Administration</button>
+        <button id="logout-button" class="button button-quiet hidden" type="button">Sign out</button>
+      </div>
+    </header>
+
+    <main>
+      <section id="login-view" class="login-layout">
+        <div class="intro">
+          <p class="eyebrow">YOUR VOICE. YOUR VOTE.</p>
+          <h1>Make your choice<br><span>count.</span></h1>
+          <p class="intro-copy">A clear, simple way to take part in your organization's elections.</p>
+          <div class="trust-note"><span class="status-dot"></span> Secure sign-in for registered voters</div>
+        </div>
+        <form id="login-form" class="panel login-panel">
+          <div class="panel-heading">
+            <p class="eyebrow">WELCOME BACK</p>
+            <h2>Sign in to Votex</h2>
+            <p>Use the account provided by your election administrator.</p>
+          </div>
+          <label for="email">Email address</label>
+          <input id="email" name="email" type="email" autocomplete="username" required>
+          <label for="password">Password</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" required>
+          <p id="login-error" class="message error" role="alert"></p>
+          <button class="button button-primary full-width" type="submit">Sign in <span aria-hidden="true">→</span></button>
+          <p class="form-footnote"><button id="show-register" class="text-button" type="button">Create a voter account</button></p>
+        </form>
+      </section>
+
+      <section id="register-view" class="login-layout hidden">
+        <div class="intro">
+          <p class="eyebrow">REGISTER TO PARTICIPATE</p>
+          <h1>Create your<br><span>voter account.</span></h1>
+          <p class="intro-copy">Join a participating organization and receive eligible election access.</p>
+        </div>
+        <form id="register-form" class="panel login-panel">
+          <div class="panel-heading">
+            <p class="eyebrow">NEW ACCOUNT</p>
+            <h2>Voter registration</h2>
+          </div>
+          <label for="register-name">Full name</label>
+          <input id="register-name" name="full_name" required>
+          <label for="register-email">Email address</label>
+          <input id="register-email" name="email" type="email" required>
+          <label for="register-mobile">Mobile number</label>
+          <input id="register-mobile" name="mobile" required>
+          <label for="register-org">Organization membership slug</label>
+          <input id="register-org" name="organization_slug" value="demo-university" required>
+          <label for="register-password">Password</label>
+          <input id="register-password" name="password" type="password" minlength="8" required>
+          <p id="register-error" class="message error" role="alert"></p>
+          <button class="button button-primary full-width" type="submit">Create account</button>
+          <p class="form-footnote"><button id="show-login" class="text-button" type="button">Back to sign in</button></p>
+        </form>
+      </section>
+
+      <section id="dashboard-view" class="dashboard hidden">
+        <div class="dashboard-heading">
+          <div>
+            <p class="eyebrow">VOTER DASHBOARD</p>
+            <h1>Your elections</h1>
+            <p class="muted">Review the details and cast your ballot while voting is open.</p>
+          </div>
+          <div class="dashboard-badge"><span class="status-dot"></span> Account verified</div>
+        </div>
+        <p id="dashboard-message" class="message" role="status"></p>
+        <div id="election-list" class="election-grid"></div>
+      </section>
+
+      <section id="admin-view" class="dashboard hidden">
+        <button id="admin-back-button" class="back-button" type="button">← Voter dashboard</button>
+        <div class="dashboard-heading">
+          <div>
+            <p class="eyebrow">SYSTEM ADMINISTRATION</p>
+            <h1>Control center</h1>
+            <p class="muted">Monitor organizations, users, elections and system activity.</p>
+          </div>
+        </div>
+        <div id="admin-stats" class="admin-stat-grid"></div>
+        <div class="admin-grid">
+          <article class="panel admin-panel">
+            <h2>Organizations</h2>
+            <div id="organization-list" class="admin-list"></div>
+            <form id="organization-form" class="compact-form">
+              <input name="name" placeholder="Organization name" aria-label="Organization name" required>
+              <input name="slug" placeholder="membership-slug" aria-label="Membership slug" required>
+              <button class="button button-primary" type="submit">Add organization</button>
+            </form>
+          </article>
+          <article class="panel admin-panel">
+            <h2>Recent users</h2>
+            <div id="admin-user-list" class="admin-list"></div>
+          </article>
+        </div>
+        <p id="admin-message" class="message" role="status"></p>
+      </section>
+
+      <section id="officer-view" class="dashboard hidden">
+        <div class="dashboard-heading">
+          <div>
+            <p class="eyebrow">ELECTION MANAGEMENT</p>
+            <h1>Election office</h1>
+            <p class="muted">Create elections, manage candidates and control the election lifecycle.</p>
+          </div>
+        </div>
+        <div class="admin-grid">
+          <article class="panel admin-panel">
+            <h2>Create election</h2>
+            <form id="officer-election-form" class="compact-form officer-form">
+              <input name="title" placeholder="Election title" required>
+              <input name="organization_id" id="officer-org-id" placeholder="Organization ID" required>
+              <textarea name="description" placeholder="Election description" required></textarea>
+              <input name="start_time" type="datetime-local" required>
+              <input name="end_time" type="datetime-local" required>
+              <button class="button button-primary" type="submit">Create draft</button>
+            </form>
+          </article>
+          <article class="panel admin-panel">
+            <h2>Elections</h2>
+            <div id="officer-election-list" class="admin-list"></div>
+          </article>
+        </div>
+        <p id="officer-message" class="message" role="status"></p>
+      </section>
+
+      <section id="candidate-view" class="dashboard hidden">
+        <div class="dashboard-heading">
+          <div>
+            <p class="eyebrow">CANDIDATE CENTER</p>
+            <h1>Candidate profile</h1>
+            <p class="muted">View your campaign information and published results.</p>
+          </div>
+        </div>
+        <article class="panel admin-panel">
+          <p id="candidate-placeholder">Candidate profile data is loaded from your approved candidate record.</p>
+        </article>
+      </section>
+
+      <section id="ballot-view" class="ballot hidden">
+        <button id="back-button" class="back-button" type="button">← All elections</button>
+        <div class="ballot-heading">
+          <p class="eyebrow">OFFICIAL BALLOT</p>
+          <h1 id="ballot-title"></h1>
+          <p id="ballot-description" class="muted"></p>
+        </div>
+        <div class="ballot-notice"><strong>Take your time.</strong> Review each candidate before submitting. Your vote cannot be changed after submission.</div>
+        <form id="ballot-form">
+          <div id="position-list"></div>
+          <p id="ballot-error" class="message error" role="alert"></p>
+          <div class="ballot-actions">
+            <span class="muted small">You can submit only once per election.</span>
+            <button id="submit-ballot" class="button button-primary" type="submit">Submit my ballot <span aria-hidden="true">→</span></button>
+          </div>
+        </form>
+      </section>
+
+      <section id="receipt-view" class="receipt-view hidden">
+        <div class="receipt-card panel">
+          <div class="receipt-icon" aria-hidden="true">✓</div>
+          <p class="eyebrow">BALLOT RECEIVED</p>
+          <h1>Your vote has been recorded.</h1>
+          <p class="muted">Keep this confirmation reference for your records.</p>
+          <div class="reference-box">
+            <span>Confirmation reference</span>
+            <strong id="receipt-reference"></strong>
+          </div>
+          <button id="receipt-done" class="button button-primary full-width" type="button">Back to elections</button>
+        </div>
+      </section>
+    </main>
+    <footer><span>Votex</span><span>Online voting portal</span></footer>
+    <script src="/app.js" defer></script>
+  </body>
+</html>
