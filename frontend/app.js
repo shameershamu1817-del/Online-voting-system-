@@ -62,6 +62,7 @@ async function loadElections() {
   setMessage(message, "");
   try {
     const elections = await api("/api/elections");
+    renderElectionSummary(elections);
     if (!elections.length) {
       const empty = document.createElement("div");
       empty.className = "empty-state";
@@ -69,10 +70,35 @@ async function loadElections() {
       list.append(empty);
       return;
     }
-    elections.forEach((election) => list.append(createElectionCard(election)));
+    elections.forEach((election) => {
+      const card = createElectionCard(election);
+      list.append(card);
+      loadElectionDetails(card, election);
+    });
   } catch (error) {
     setMessage(message, error.message, true);
   }
+}
+
+function renderElectionSummary(elections) {
+  const summary = document.querySelector("#election-summary");
+  summary.replaceChildren();
+  const counts = [
+    ["All elections", elections.length],
+    ["Voting open", elections.filter((election) => election.status === "active").length],
+    ["Upcoming", elections.filter((election) => election.status === "scheduled").length],
+    ["Closed", elections.filter((election) => election.status === "closed").length],
+  ];
+  counts.forEach(([label, count]) => {
+    const card = document.createElement("article");
+    card.className = "election-summary-card";
+    const strong = document.createElement("strong");
+    strong.textContent = count;
+    const caption = document.createElement("span");
+    caption.textContent = label;
+    card.append(strong, caption);
+    summary.append(card);
+  });
 }
 
 function createElectionCard(election) {
@@ -106,7 +132,125 @@ function createElectionCard(election) {
     button.addEventListener("click", () => openBallot(election));
   }
   card.append(top, title, description, dates, button);
+  const information = document.createElement("div");
+  information.className = "election-information";
+  information.setAttribute("aria-live", "polite");
+  card.append(information);
   return card;
+}
+
+function createInformationSection(parent, title) {
+  const section = document.createElement("section");
+  section.className = "election-information-section";
+  const heading = document.createElement("h3");
+  heading.textContent = title;
+  section.append(heading);
+  parent.append(section);
+  return section;
+}
+
+async function loadElectionDetails(card, election) {
+  const information = card.querySelector(".election-information");
+  const candidatesSection = createInformationSection(information, "Candidates and manifestos");
+  try {
+    const candidates = await api(
+      `/api/elections/${encodeURIComponent(election.id)}/candidates`,
+    );
+    if (!candidates.length) {
+      const empty = document.createElement("p");
+      empty.textContent = "No approved candidates are available yet.";
+      candidatesSection.append(empty);
+    }
+    candidates.forEach((candidate) => {
+      const item = document.createElement("article");
+      item.className = "candidate-summary";
+      const name = document.createElement("strong");
+      name.textContent = `${candidate.full_name} · ${candidate.position}`;
+      const biography = document.createElement("p");
+      biography.textContent = candidate.biography || "No biography provided.";
+      const manifesto = document.createElement("p");
+      manifesto.className = "candidate-manifesto";
+      manifesto.textContent = `Manifesto: ${candidate.manifesto || "No manifesto provided."}`;
+      item.append(name, biography, manifesto);
+      candidatesSection.append(item);
+    });
+  } catch (error) {
+    const message = document.createElement("p");
+    message.className = "error";
+    message.textContent = `Could not load candidates: ${error.message}`;
+    candidatesSection.append(message);
+  }
+
+  const resultsSection = createInformationSection(
+    information,
+    election.status === "closed" ? "Final results" : "Results",
+  );
+  if (election.status !== "closed") {
+    const pending = document.createElement("p");
+    pending.textContent = "Final results will be available after the election closes.";
+    resultsSection.append(pending);
+    return;
+  }
+
+  try {
+    const results = await api(
+      `/api/elections/${encodeURIComponent(election.id)}/results`,
+    );
+    renderElectionResults(resultsSection, results);
+  } catch (error) {
+    const message = document.createElement("p");
+    message.className = "error";
+    message.textContent = `Could not load results: ${error.message}`;
+    resultsSection.append(message);
+  }
+}
+
+function renderElectionResults(container, results) {
+  const turnout = document.createElement("p");
+  turnout.className = "results-turnout";
+  turnout.textContent = results.turnout_percentage === null
+    ? `${results.total_ballots} ballots accepted. Turnout is unavailable because no eligible-voter list is recorded.`
+    : `Turnout: ${results.total_ballots} of ${results.eligible_voters} eligible voters (${results.turnout_percentage}%).`;
+  container.append(turnout);
+
+  const positions = new Map();
+  results.results.forEach((candidate) => {
+    if (!positions.has(candidate.position)) positions.set(candidate.position, []);
+    positions.get(candidate.position).push(candidate);
+  });
+  if (!positions.size) {
+    const empty = document.createElement("p");
+    empty.textContent = "No approved candidates were recorded for this election.";
+    container.append(empty);
+    return;
+  }
+
+  positions.forEach((candidates, position) => {
+    const group = document.createElement("section");
+    group.className = "results-position";
+    const heading = document.createElement("h4");
+    heading.textContent = position;
+    group.append(heading);
+    const highestVotes = Math.max(...candidates.map((candidate) => candidate.votes));
+    const leaders = candidates.filter((candidate) => candidate.votes === highestVotes);
+    candidates.forEach((candidate) => {
+      const row = document.createElement("div");
+      row.className = "result-candidate";
+      const name = document.createElement("strong");
+      name.textContent = candidate.candidate_name;
+      if (results.total_ballots > 0 && candidate.votes === highestVotes) {
+        const winner = document.createElement("span");
+        winner.className = "winner-badge";
+        winner.textContent = leaders.length > 1 ? "Tie" : "Winner";
+        name.append(" ", winner);
+      }
+      const count = document.createElement("span");
+      count.textContent = `${candidate.votes} ${candidate.votes === 1 ? "vote" : "votes"}`;
+      row.append(name, count);
+      group.append(row);
+    });
+    container.append(group);
+  });
 }
 
 async function openBallot(election) {

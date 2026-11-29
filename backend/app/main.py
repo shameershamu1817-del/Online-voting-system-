@@ -709,7 +709,6 @@ def election_results(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> ElectionResults:
-    require_election_officer(user)
     election = db.get(Election, election_id)
     if election is None or not can_access_election(user, election):
         raise HTTPException(status_code=404, detail="Election not found")
@@ -740,10 +739,22 @@ def election_results(
             BallotSubmission.status == "accepted",
         )
     ) or 0
+    eligible_voters = db.scalar(
+        select(func.count(VoterEligibility.id)).where(
+            VoterEligibility.election_id == election_id,
+            VoterEligibility.status == "eligible",
+        )
+    ) or 0
     return ElectionResults(
         election_id=election.id,
         election_title=election.title,
         total_ballots=total_ballots,
+        eligible_voters=eligible_voters,
+        turnout_percentage=(
+            round(total_ballots / eligible_voters * 100, 2)
+            if eligible_voters
+            else None
+        ),
         results=[
             ResultCandidate(
                 candidate_id=row[0],

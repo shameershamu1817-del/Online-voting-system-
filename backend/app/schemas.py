@@ -60,6 +60,8 @@ class ElectionResults(BaseModel):
     election_id: str
     election_title: str
     total_ballots: int
+    eligible_voters: int
+    turnout_percentage: float | None
     results: list[ResultCandidate]
 
 

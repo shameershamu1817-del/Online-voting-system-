@@ -53,12 +53,27 @@ input:focus { border-color: var(--blue); box-shadow: 0 0 0 3px #4263eb1a; }
 .muted { color: var(--muted); line-height: 1.65; }
 .dashboard-heading .muted, .ballot-heading .muted { margin: 0; }
 .dashboard-badge { display: inline-flex; align-items: center; gap: 10px; padding: 10px 13px; border: 1px solid var(--line); border-radius: 30px; background: white; color: #627087; font-size: 12px; white-space: nowrap; }
+.election-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 18px; }
+.election-summary-card { padding: 15px 18px; border: 1px solid var(--line); border-radius: 12px; background: white; }
+.election-summary-card strong { display: block; font-size: 22px; }
+.election-summary-card span { color: var(--muted); font-size: 12px; }
 .election-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 17px; }
 .election-card { padding: 23px; border: 1px solid var(--line); border-radius: 14px; background: white; }
 .election-card-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .election-card h2 { margin: 15px 0 8px; font: 700 20px "Segoe UI", sans-serif; }
 .election-card p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.65; }
 .election-meta { margin: 17px 0 18px; color: #718096; font-size: 12px; }
+.election-information { margin-top: 20px; padding-top: 17px; border-top: 1px solid var(--line); }
+.election-information h3 { margin: 0 0 12px; font-size: 14px; }
+.election-information p { margin: 6px 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.candidate-summary { padding: 11px 0; border-top: 1px solid #eef0f4; }
+.candidate-summary strong { display: block; margin-bottom: 4px; font-size: 13px; }
+.candidate-summary .candidate-manifesto { color: #536178; }
+.results-position { margin-top: 14px; }
+.results-position h4 { margin: 0 0 6px; font-size: 12px; color: #536178; }
+.result-candidate { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid #eef0f4; font-size: 12px; }
+.result-candidate strong { margin: 0; }
+.winner-badge { margin-left: 8px; padding: 3px 7px; border-radius: 99px; background: #e4f7ef; color: #13845e; font-size: 10px; font-weight: 700; }
 .pill { padding: 6px 9px; border-radius: 99px; background: #e9f8f2; color: #13845e; font-size: 11px; font-weight: 700; text-transform: capitalize; }
 .pill-scheduled { background: #fff4df; color: #986514; }
 .pill-closed { background: #edf0f5; color: #68758a; }
@@ -107,6 +122,7 @@ footer span:first-child { color: #536178; font-weight: 700; }
 @media (max-width: 760px) {
   .admin-stat-grid,
   .admin-grid { grid-template-columns: 1fr; }
+  .election-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .compact-form { grid-template-columns: 1fr; }
   .login-layout { grid-template-columns: 1fr; gap: 30px; padding: 48px 0; }
   .intro h1 { font-size: 43px; }

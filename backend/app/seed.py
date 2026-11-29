@@ -2,7 +2,16 @@ from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 from .db import Base, engine, SessionLocal
-from .models import Candidate, Election, ElectionPosition, Organization, User, VoterEligibility
+from .models import (
+    BallotSelection,
+    BallotSubmission,
+    Candidate,
+    Election,
+    ElectionPosition,
+    Organization,
+    User,
+    VoterEligibility,
+)
 from .security import password_context
 
 
@@ -119,6 +128,84 @@ def seed() -> None:
                         credential_consumed=False,
                         created_at=now,
                     ))
+
+        completed_election = db.query(Election).filter_by(
+            title="Completed Student Council Election"
+        ).first()
+        if completed_election is None:
+            completed_start = now - timedelta(days=30)
+            completed_end = now - timedelta(days=23)
+            completed_election = Election(
+                id=str(uuid4()),
+                title="Completed Student Council Election",
+                description="Fictional completed election with sample results.",
+                organization_id=org.id,
+                election_type="student_council",
+                status="closed",
+                timezone="UTC",
+                start_time=completed_start,
+                end_time=completed_end,
+                created_at=completed_start,
+                updated_at=completed_end,
+            )
+            db.add(completed_election)
+            db.flush()
+            db.add(ElectionPosition(
+                id=str(uuid4()),
+                election_id=completed_election.id,
+                title="President",
+                created_at=completed_start,
+            ))
+            candidate_ids = []
+            candidates = [
+                ("Asha Verma", "Committed to transparent student representation."),
+                ("Mateo Rivera", "Focused on student wellbeing and campus activities."),
+                ("Priya Shah", "Promoting inclusive events and student support."),
+            ]
+            for name, manifesto in candidates:
+                candidate_id = str(uuid4())
+                candidate_ids.append(candidate_id)
+                db.add(Candidate(
+                    id=candidate_id,
+                    election_id=completed_election.id,
+                    full_name=name,
+                    position="President",
+                    biography="Fictional candidate profile for demonstration purposes.",
+                    manifesto=manifesto,
+                    is_approved=True,
+                    profile_image=None,
+                    created_at=completed_start,
+                ))
+
+            for voter in voter_users:
+                db.add(VoterEligibility(
+                    id=str(uuid4()),
+                    election_id=completed_election.id,
+                    voter_id=voter.id,
+                    status="eligible",
+                    voter_group="all-voters",
+                    credential_consumed=False,
+                    created_at=completed_start,
+                ))
+
+            for index, voter in enumerate(voter_users[:12]):
+                candidate_index = 0 if index < 5 else 1 if index < 9 else 2
+                ballot_id = str(uuid4())
+                db.add(BallotSubmission(
+                    id=ballot_id,
+                    election_id=completed_election.id,
+                    voter_id=voter.id,
+                    ballot_reference=f"DEMO-CLOSED-{index + 1:02d}",
+                    status="accepted",
+                    submitted_at=completed_end,
+                ))
+                db.add(BallotSelection(
+                    id=str(uuid4()),
+                    ballot_id=ballot_id,
+                    position="President",
+                    candidate_id=candidate_ids[candidate_index],
+                    created_at=completed_end,
+                ))
 
         db.commit()
     print("Development demo data seeded.")

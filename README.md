@@ -9,7 +9,8 @@ privacy, accessibility, and operational review.
 
 ## Development demo
 
-Seed fictional development accounts and elections:
+Seed fictional development accounts, an active election, and a completed
+sample election with fictional ballots and results:
 
 ```powershell
 cd backend
@@ -65,8 +66,9 @@ Never use the demo credentials outside a local development environment.
 
 The development seed creates demo accounts. Voter registration is available for
 an existing organization slug. Password verification accepts Argon2 or bcrypt
-hashes. Election results are only available to election officers and super
-administrators after an election is marked `closed`.
+hashes. Signed-in members of an election's organization can view its aggregate
+results only after it is marked `closed`; turnout is calculated from eligible
+voter records.
 
 ## Deploy a free demo on Render
 
@@ -84,10 +86,11 @@ review first.
 ## Included functionality
 
 - Login using an existing account.
-- Browse elections and approved candidates.
+- Browse all elections and approved candidates for the user's organization.
+- View candidate biographies and manifestos, plus aggregate results and turnout
+  for closed elections.
 - Submit one ballot per voter per election while the election is active and
   within its configured time window.
-- View aggregate results for closed elections with an authorized account.
 
 The supplied SQLite database is intentionally not included in the source ZIP:
 it contains account and ballot records. Keep it private and make a backup before
