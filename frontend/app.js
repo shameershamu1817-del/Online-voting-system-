@@ -14,6 +14,8 @@ let accessToken = sessionStorage.getItem(tokenKey);
 let currentElection = null;
 let currentUser = null;
 let countdownTimer = null;
+let managedElections = new Map();
+const candidateImageUrls = new Set();
 
 function showView(name) {
   Object.entries(views).forEach(([key, element]) => {
@@ -29,7 +31,9 @@ function setMessage(element, message, isError = false) {
 async function api(path, options = {}) {
   const headers = new Headers(options.headers || {});
   if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
-  if (options.body) headers.set("Content-Type", "application/json");
+  if (options.body && !(options.body instanceof FormData)) {
+    headers.set("Content-Type", "application/json");
+  }
   const response = await fetch(path, { ...options, headers });
   if (response.status === 401 && accessToken) {
     signOut();
@@ -48,11 +52,45 @@ function signOut() {
     countdownTimer = null;
   }
   closeVoteConfirmation();
+  candidateImageUrls.forEach((url) => URL.revokeObjectURL(url));
+  candidateImageUrls.clear();
   sessionStorage.removeItem(tokenKey);
   document.querySelector("#user-name").textContent = "";
   document.querySelector("#logout-button").classList.add("hidden");
   document.querySelector("#admin-button").classList.add("hidden");
   showView("login");
+}
+
+async function loadCandidateImage(image, path) {
+  if (!path) return;
+  if (!path.startsWith("/api/")) {
+    image.src = path;
+    return;
+  }
+  try {
+    const previousUrl = image.dataset.objectUrl;
+    if (previousUrl) {
+      URL.revokeObjectURL(previousUrl);
+      candidateImageUrls.delete(previousUrl);
+      delete image.dataset.objectUrl;
+    }
+    const response = await fetch(path, {
+      headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+    });
+    if (response.status === 401 && accessToken) {
+      signOut();
+      throw new Error("Your session expired while loading a candidate image.");
+    }
+    if (!response.ok) throw new Error("Candidate image could not be loaded.");
+    const imageUrl = URL.createObjectURL(await response.blob());
+    candidateImageUrls.add(imageUrl);
+    image.dataset.objectUrl = imageUrl;
+    image.src = imageUrl;
+  } catch (error) {
+    image.classList.add("image-unavailable");
+    image.alt = `${image.alt} (unavailable)`;
+    image.title = error.message;
+  }
 }
 
 function formatDate(value) {
@@ -149,7 +187,10 @@ function renderElectionSummary(elections) {
     ["All elections", elections.length],
     ["Voting open", elections.filter((election) => election.status === "active").length],
     ["Upcoming", elections.filter((election) => election.status === "scheduled").length],
-    ["Closed", elections.filter((election) => election.status === "closed").length],
+    [
+      "Closed",
+      elections.filter((election) => ["closed", "published", "archived"].includes(election.status)).length,
+    ],
   ];
   counts.forEach(([label, count]) => {
     const card = document.createElement("article");
@@ -169,7 +210,7 @@ function createElectionCard(election) {
   const top = document.createElement("div");
   top.className = "election-card-top";
   const pill = document.createElement("span");
-  pill.className = `pill${election.status === "scheduled" ? " pill-scheduled" : ""}${election.status === "closed" ? " pill-closed" : ""}`;
+  pill.className = `pill${election.status === "scheduled" ? " pill-scheduled" : ""}${["closed", "published", "archived"].includes(election.status) ? " pill-closed" : ""}`;
   pill.textContent = election.status;
   top.append(pill);
 
@@ -199,8 +240,8 @@ function createElectionCard(election) {
     || Date.now() < startTime
     || Date.now() > endTime
   ) {
-    button.textContent = election.status === "closed"
-      ? "Voting closed"
+    button.textContent = ["closed", "published", "archived"].includes(election.status)
+      ? "Election closed"
       : Date.now() > endTime
         ? "Voting window ended"
         : "Not open yet";
@@ -227,6 +268,45 @@ function createInformationSection(parent, title) {
   return section;
 }
 
+function candidateInitials(name) {
+  return name
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part.charAt(0))
+    .join("")
+    .toUpperCase();
+}
+
+function createCandidatePhoto(candidate, className) {
+  if (candidate.profile_image) {
+    const image = document.createElement("img");
+    image.className = className;
+    image.alt = `${candidate.full_name} photo`;
+    loadCandidateImage(image, candidate.profile_image);
+    return image;
+  }
+  const initials = document.createElement("span");
+  initials.className = `${className} candidate-photo-fallback`;
+  initials.setAttribute("aria-hidden", "true");
+  initials.textContent = candidateInitials(candidate.full_name);
+  return initials;
+}
+
+function createCandidateSymbol(candidate) {
+  const symbol = document.createElement("span");
+  symbol.className = "candidate-symbol";
+  if (candidate.symbol_image) {
+    const image = document.createElement("img");
+    image.alt = candidate.symbol || "Candidate symbol";
+    image.className = "candidate-symbol-image";
+    loadCandidateImage(image, candidate.symbol_image);
+    symbol.append(image);
+  } else {
+    symbol.textContent = candidate.symbol || "Symbol not assigned";
+  }
+  return symbol;
+}
+
 async function loadElectionDetails(card, election) {
   const information = card.querySelector(".election-information");
   const candidatesSection = createInformationSection(information, "Candidates and manifestos");
@@ -242,14 +322,30 @@ async function loadElectionDetails(card, election) {
     candidates.forEach((candidate) => {
       const item = document.createElement("article");
       item.className = "candidate-summary";
+      const details = document.createElement("div");
+      details.className = "candidate-summary-content";
       const name = document.createElement("strong");
-      name.textContent = `${candidate.full_name} · ${candidate.position}`;
+      name.textContent = candidate.full_name;
+      const position = document.createElement("span");
+      position.className = "candidate-position";
+      position.textContent = candidate.position;
+      const candidateSymbol = createCandidateSymbol(candidate);
+      const department = document.createElement("p");
+      department.className = "candidate-academic-details";
+      department.textContent = [candidate.department, candidate.class_name]
+        .filter(Boolean)
+        .join(" · ");
       const biography = document.createElement("p");
       biography.textContent = candidate.biography || "No biography provided.";
       const manifesto = document.createElement("p");
       manifesto.className = "candidate-manifesto";
       manifesto.textContent = `Manifesto: ${candidate.manifesto || "No manifesto provided."}`;
-      item.append(name, biography, manifesto);
+      details.append(name, position, department, biography, manifesto);
+      item.append(
+        createCandidatePhoto(candidate, "candidate-photo"),
+        details,
+        candidateSymbol,
+      );
       candidatesSection.append(item);
     });
   } catch (error) {
@@ -259,13 +355,16 @@ async function loadElectionDetails(card, election) {
     candidatesSection.append(message);
   }
 
+  const resultsPublished = ["published", "archived"].includes(election.status);
   const resultsSection = createInformationSection(
     information,
-    election.status === "closed" ? "Final results" : "Results",
+    resultsPublished ? "Published final results" : "Election results",
   );
-  if (election.status !== "closed") {
+  if (!resultsPublished) {
     const pending = document.createElement("p");
-    pending.textContent = "Final results will be available after the election closes.";
+    pending.textContent = election.status === "closed"
+      ? "The election is closed. Results will be shown after the election office publishes them."
+      : "Results will be shown after the election closes and the election office publishes them.";
     resultsSection.append(pending);
     return;
   }
@@ -309,40 +408,113 @@ function renderElectionResults(container, results) {
     const heading = document.createElement("h4");
     heading.textContent = position;
     group.append(heading);
-    const highestVotes = Math.max(...candidates.map((candidate) => candidate.votes));
     const positionVotes = candidates.reduce((total, candidate) => total + candidate.votes, 0);
+    const highestVotes = Math.max(...candidates.map((candidate) => candidate.votes));
     const leaders = candidates.filter((candidate) => candidate.votes === highestVotes);
+    const layout = document.createElement("div");
+    layout.className = "results-chart-layout";
+    const rows = document.createElement("div");
+    rows.className = "results-candidate-rows";
+    const colors = ["#2864dc", "#e07838", "#26a37c", "#9d5bd2", "#d74c77", "#168ba5"];
+    const pie = document.createElement("div");
+    pie.className = "results-pie-chart";
+    pie.setAttribute("role", "img");
+    pie.setAttribute("aria-label", `${position} votes by candidate`);
+    let percentageOffset = 0;
+    const pieSegments = candidates.map((candidate, index) => {
+      const percentage = positionVotes ? candidate.votes / positionVotes * 100 : 0;
+      const start = percentageOffset;
+      percentageOffset += percentage;
+      return `${colors[index % colors.length]} ${start}% ${percentageOffset}%`;
+    });
+    pie.style.background = positionVotes
+      ? `conic-gradient(${pieSegments.join(", ")})`
+      : "conic-gradient(var(--line) 0% 100%)";
+    const legend = document.createElement("div");
+    legend.className = "results-legend";
     candidates.forEach((candidate) => {
       const row = document.createElement("div");
       row.className = "result-candidate";
+      const candidateInfo = document.createElement("div");
+      candidateInfo.className = "result-candidate-info";
+      const avatar = candidate.profile_image
+        ? (() => {
+            const image = document.createElement("img");
+            image.className = "result-candidate-photo";
+            image.alt = `${candidate.candidate_name} photo`;
+            loadCandidateImage(image, candidate.profile_image);
+            return image;
+          })()
+        : (() => {
+            const fallback = document.createElement("span");
+            fallback.className = "result-candidate-photo candidate-photo-fallback";
+            fallback.setAttribute("aria-hidden", "true");
+            fallback.textContent = candidateInitials(candidate.candidate_name);
+            return fallback;
+          })();
       const name = document.createElement("strong");
       name.textContent = candidate.candidate_name;
-      if (results.total_ballots > 0 && candidate.votes === highestVotes) {
+      if (positionVotes > 0 && candidate.votes === highestVotes) {
         const winner = document.createElement("span");
         winner.className = "winner-badge";
         winner.textContent = leaders.length > 1 ? "Tie" : "Winner";
         name.append(" ", winner);
       }
+      const symbol = document.createElement("span");
+      symbol.className = "result-candidate-symbol";
+      if (candidate.symbol_image) {
+        const symbolImage = document.createElement("img");
+        symbolImage.className = "candidate-symbol-image";
+        symbolImage.alt = candidate.symbol || "Candidate symbol";
+        loadCandidateImage(symbolImage, candidate.symbol_image);
+        symbol.append(symbolImage);
+      } else {
+        symbol.textContent = candidate.symbol || "No symbol";
+      }
       const count = document.createElement("span");
-      count.textContent = `${candidate.votes} ${candidate.votes === 1 ? "vote" : "votes"}`;
-      const summary = document.createElement("div");
-      summary.className = "result-candidate-summary";
-      summary.append(name, count);
+      const share = positionVotes ? candidate.votes / positionVotes * 100 : 0;
+      count.textContent = `${candidate.votes} ${candidate.votes === 1 ? "vote" : "votes"} · ${share.toFixed(1)}%`;
+      candidateInfo.append(avatar);
+      const candidateCopy = document.createElement("div");
+      candidateCopy.className = "result-candidate-copy";
+      candidateCopy.append(name, symbol);
+      candidateInfo.append(candidateCopy);
       const meter = document.createElement("div");
       meter.className = "vote-meter";
       meter.setAttribute("role", "progressbar");
       meter.setAttribute("aria-label", `${candidate.candidate_name} vote share`);
       meter.setAttribute("aria-valuemin", "0");
       meter.setAttribute("aria-valuemax", "100");
-      const share = positionVotes ? candidate.votes / positionVotes * 100 : 0;
       meter.setAttribute("aria-valuenow", String(Math.round(share)));
       const fill = document.createElement("span");
       fill.className = "vote-meter-fill";
       fill.style.width = `${share}%`;
       meter.append(fill);
-      row.append(summary, meter);
-      group.append(row);
+      const resultDetails = document.createElement("div");
+      resultDetails.className = "result-candidate-details";
+      resultDetails.append(count, meter);
+      row.append(candidateInfo, resultDetails);
+      rows.append(row);
+
+      const legendItem = document.createElement("div");
+      legendItem.className = "results-legend-item";
+      const swatch = document.createElement("span");
+      swatch.className = "results-legend-swatch";
+      swatch.style.backgroundColor = colors[candidates.indexOf(candidate) % colors.length];
+      const legendName = document.createElement("span");
+      legendName.textContent = `${candidate.symbol ? `${candidate.symbol} · ` : ""}${candidate.candidate_name}`;
+      const legendPercent = document.createElement("strong");
+      legendPercent.textContent = `${share.toFixed(1)}%`;
+      legendItem.append(swatch, legendName, legendPercent);
+      legend.append(legendItem);
     });
+    const piePanel = document.createElement("div");
+    piePanel.className = "results-pie-panel";
+    const pieTitle = document.createElement("strong");
+    pieTitle.textContent = "Vote share";
+    piePanel.append(pieTitle, pie, legend);
+    layout.append(rows, piePanel);
+    group.append(layout);
     container.append(group);
   });
 }
@@ -396,15 +568,6 @@ function createPositionCard(position, nominees) {
         option.classList.toggle("selected", option.contains(input) && input.checked);
       });
     });
-    const avatar = document.createElement("span");
-    avatar.className = "candidate-avatar";
-    avatar.setAttribute("aria-hidden", "true");
-    avatar.textContent = candidate.full_name
-      .split(/\s+/)
-      .slice(0, 2)
-      .map((part) => part.charAt(0))
-      .join("")
-      .toUpperCase();
     const content = document.createElement("span");
     content.className = "candidate-copy";
     const name = document.createElement("span");
@@ -413,11 +576,16 @@ function createPositionCard(position, nominees) {
     const details = document.createElement("span");
     details.className = "candidate-details";
     details.textContent = candidate.biography || "No biography provided.";
+    const academicDetails = document.createElement("span");
+    academicDetails.className = "candidate-details candidate-academic-details";
+    academicDetails.textContent = [candidate.department, candidate.class_name]
+      .filter(Boolean)
+      .join(" · ");
     const manifesto = document.createElement("span");
     manifesto.className = "candidate-details candidate-manifesto";
     manifesto.textContent = `Manifesto: ${candidate.manifesto || "No manifesto provided."}`;
-    content.append(name, details, manifesto);
-    label.append(input, avatar, content);
+    content.append(name, createCandidateSymbol(candidate), academicDetails, details, manifesto);
+    label.append(input, createCandidatePhoto(candidate, "candidate-avatar"), content);
     section.append(label);
   });
   return section;
@@ -588,26 +756,404 @@ async function loadOfficerDashboard() {
   if (currentUser?.organization_id) {
     document.querySelector("#officer-org-id").value = currentUser.organization_id;
   }
+  document.querySelector("#officer-back-admin").classList.toggle(
+    "hidden",
+    currentUser?.role !== "super_admin",
+  );
   const message = document.querySelector("#officer-message");
   setMessage(message, "");
   try {
     const elections = await api("/api/elections");
     const list = document.querySelector("#officer-election-list");
+    const electionSelect = document.querySelector("#candidate-election-select");
     list.replaceChildren();
+    electionSelect.replaceChildren(new Option("Select an election", ""));
+    managedElections = new Map(elections.map((election) => [election.id, election]));
     if (!elections.length) {
       list.textContent = "No elections have been created.";
+      document.querySelector("#candidate-management-list").textContent =
+        "Create an election before adding candidates.";
+      document.querySelector("#candidate-form").classList.add("hidden");
       return;
     }
     elections.forEach((election) => {
       const row = document.createElement("div");
       row.className = "admin-row";
-      row.innerHTML = `<strong>${escapeHtml(election.title)}</strong><small>${escapeHtml(election.status)}</small>`;
+      const title = document.createElement("strong");
+      title.textContent = election.title;
+      const actions = document.createElement("div");
+      actions.className = "admin-row-actions";
+      const status = document.createElement("small");
+      status.textContent = election.status;
+      const lifecycleActions = {
+        draft: ["review", "Send to review"],
+        review: ["scheduled", "Schedule"],
+        scheduled: ["active", "Start voting"],
+        active: ["closed", "Close voting"],
+        closed: ["result_review", "Review results"],
+        result_review: ["published", "Publish results"],
+        published: ["archived", "Archive"],
+      };
+      const lifecycleAction = lifecycleActions[election.status];
+      if (lifecycleAction) {
+        const [nextStatus, actionLabel] = lifecycleAction;
+        const lifecycleButton = document.createElement("button");
+        lifecycleButton.className = "text-button";
+        lifecycleButton.type = "button";
+        lifecycleButton.textContent = actionLabel;
+        lifecycleButton.addEventListener("click", async () => {
+          if (
+            ["closed", "published", "archived"].includes(nextStatus)
+            && !window.confirm(`${actionLabel} for "${election.title}"?`)
+          ) return;
+          try {
+            await api(
+              `/api/elections/${encodeURIComponent(election.id)}/lifecycle`,
+              {
+                method: "POST",
+                body: JSON.stringify({ status: nextStatus }),
+              },
+            );
+            await loadOfficerDashboard();
+          } catch (error) {
+            setMessage(message, error.message, true);
+          }
+        });
+        actions.append(lifecycleButton);
+      }
+      const manageButton = document.createElement("button");
+      manageButton.className = "text-button";
+      manageButton.type = "button";
+      manageButton.textContent = "Candidates";
+      manageButton.addEventListener("click", async () => {
+        electionSelect.value = election.id;
+        if (!preserveForm) clearCandidateForm();
+        await loadManagedCandidates(election.id);
+      });
+      actions.append(status, manageButton);
+      row.append(title, actions);
       list.append(row);
+      electionSelect.add(new Option(`${election.title} · ${election.status}`, election.id));
+    });
+    const selectedElectionId = managedElections.has(electionSelect.value)
+      ? electionSelect.value
+      : elections[0].id;
+    electionSelect.value = selectedElectionId;
+    await loadManagedCandidates(selectedElectionId);
+  } catch (error) {
+    setMessage(message, error.message, true);
+  }
+}
+
+function setCandidatePreview(image, path) {
+  const previousUrl = image.dataset.objectUrl;
+  if (previousUrl) {
+    URL.revokeObjectURL(previousUrl);
+    candidateImageUrls.delete(previousUrl);
+    delete image.dataset.objectUrl;
+  }
+  image.classList.toggle("hidden", !path);
+  image.removeAttribute("src");
+  if (path) loadCandidateImage(image, path);
+}
+
+function previewCandidateFile(input, preview, message) {
+  const file = input.files[0];
+  if (!file) return;
+  const allowedTypes = ["image/jpeg", "image/png", "image/webp"];
+  if (!allowedTypes.includes(file.type) || file.size > 2 * 1024 * 1024) {
+    input.value = "";
+    setMessage(
+      message,
+      "Choose a JPEG, PNG, or WebP image no larger than 2 MB.",
+      true,
+    );
+    return;
+  }
+  setMessage(message, "");
+  const previousUrl = preview.dataset.objectUrl;
+  if (previousUrl) {
+    URL.revokeObjectURL(previousUrl);
+    candidateImageUrls.delete(previousUrl);
+  }
+  const previewUrl = URL.createObjectURL(file);
+  preview.dataset.objectUrl = previewUrl;
+  candidateImageUrls.add(previewUrl);
+  preview.src = previewUrl;
+  preview.classList.remove("hidden");
+}
+
+function clearCandidateForm() {
+  const form = document.querySelector("#candidate-form");
+  form.reset();
+  form.querySelector("#candidate-edit-id").value = "";
+  document.querySelector("#candidate-form-title").textContent = "Add a candidate";
+  document.querySelector("#candidate-photo-file").value = "";
+  document.querySelector("#candidate-symbol-file").value = "";
+  setCandidatePreview(document.querySelector("#candidate-photo-preview"), "");
+  setCandidatePreview(document.querySelector("#candidate-symbol-preview"), "");
+  document.querySelector("#remove-candidate-photo").classList.add("hidden");
+  document.querySelector("#remove-candidate-symbol").classList.add("hidden");
+}
+
+async function loadManagedCandidates(electionId, preserveForm = false) {
+  const list = document.querySelector("#candidate-management-list");
+  const form = document.querySelector("#candidate-form");
+  const message = document.querySelector("#candidate-management-message");
+  const election = managedElections.get(electionId);
+  list.replaceChildren();
+  clearCandidateForm();
+  if (!election) {
+    form.classList.add("hidden");
+    setMessage(message, "");
+    return;
+  }
+  const editable = ["draft", "review", "scheduled"].includes(election.status);
+  form.classList.toggle("hidden", !editable);
+  setMessage(
+    message,
+    editable
+      ? "Candidates can be changed until voting starts. New candidates require approval."
+      : "Candidate details are locked after voting starts to protect recorded ballots.",
+  );
+  try {
+    const candidates = await api(
+      `/api/elections/${encodeURIComponent(electionId)}/candidates/manage`,
+    );
+    if (!candidates.length) {
+      const empty = document.createElement("p");
+      empty.className = "empty-state";
+      empty.textContent = "No candidates have been added to this election.";
+      list.append(empty);
+      return;
+    }
+    candidates.forEach((candidate) => {
+      const card = document.createElement("article");
+      card.className = "candidate-admin-card";
+      const details = document.createElement("div");
+      details.className = "candidate-admin-details";
+      const name = document.createElement("strong");
+      name.textContent = candidate.full_name;
+      const position = document.createElement("span");
+      position.className = "candidate-position";
+      position.textContent = candidate.position;
+      const symbol = createCandidateSymbol(candidate);
+      const academic = document.createElement("p");
+      academic.className = "candidate-academic-details";
+      academic.textContent = [candidate.department, candidate.class_name]
+        .filter(Boolean)
+        .join(" · ");
+      const biography = document.createElement("p");
+      biography.textContent = candidate.biography || "No introduction provided.";
+      const manifesto = document.createElement("p");
+      manifesto.textContent = candidate.manifesto || "No manifesto provided.";
+      const status = document.createElement("span");
+      status.className = `candidate-approval-badge${candidate.is_approved ? " approved" : ""}`;
+      status.textContent = candidate.is_approved ? "Approved" : "Needs approval";
+      details.append(name, position, symbol, academic, biography, manifesto, status);
+      card.append(createCandidatePhoto(candidate, "candidate-photo"), details);
+      if (editable) {
+        const actions = document.createElement("div");
+        actions.className = "candidate-admin-actions";
+        const editButton = document.createElement("button");
+        editButton.className = "button button-secondary";
+        editButton.type = "button";
+        editButton.textContent = "Edit";
+        editButton.addEventListener("click", () => editCandidate(candidate));
+        actions.append(editButton);
+        if (!candidate.is_approved) {
+          const approveButton = document.createElement("button");
+          approveButton.className = "button button-primary";
+          approveButton.type = "button";
+          approveButton.textContent = "Approve";
+          approveButton.disabled = !candidate.symbol;
+          approveButton.addEventListener("click", async () => {
+            try {
+              await api(
+                `/api/elections/${encodeURIComponent(electionId)}/candidates/${encodeURIComponent(candidate.id)}/approval`,
+                { method: "POST" },
+              );
+              await loadManagedCandidates(electionId);
+            } catch (error) {
+              setMessage(message, error.message, true);
+            }
+          });
+          actions.append(approveButton);
+        }
+        const deleteButton = document.createElement("button");
+        deleteButton.className = "button button-danger";
+        deleteButton.type = "button";
+        deleteButton.textContent = "Delete";
+        deleteButton.addEventListener("click", async () => {
+          if (!window.confirm(`Delete candidate "${candidate.full_name}"?`)) return;
+          try {
+            await api(
+              `/api/elections/${encodeURIComponent(electionId)}/candidates/${encodeURIComponent(candidate.id)}`,
+              { method: "DELETE" },
+            );
+            if (document.querySelector("#candidate-edit-id").value === candidate.id) {
+              clearCandidateForm();
+            }
+            await loadManagedCandidates(electionId);
+          } catch (error) {
+            setMessage(message, error.message, true);
+          }
+        });
+        actions.append(deleteButton);
+        card.append(actions);
+      }
+      list.append(card);
     });
   } catch (error) {
     setMessage(message, error.message, true);
   }
 }
+
+function editCandidate(candidate) {
+  const form = document.querySelector("#candidate-form");
+  form.classList.remove("hidden");
+  form.elements.full_name.value = candidate.full_name;
+  form.elements.position.value = candidate.position;
+  form.elements.symbol.value = candidate.symbol || "";
+  form.elements.department.value = candidate.department || "";
+  form.elements.class_name.value = candidate.class_name || "";
+  form.elements.biography.value = candidate.biography || "";
+  form.elements.manifesto.value = candidate.manifesto || "";
+  form.querySelector("#candidate-edit-id").value = candidate.id;
+  document.querySelector("#candidate-form-title").textContent = "Edit candidate";
+  document.querySelector("#remove-candidate-photo").classList.toggle(
+    "hidden",
+    !candidate.profile_image,
+  );
+  document.querySelector("#remove-candidate-symbol").classList.toggle(
+    "hidden",
+    !candidate.symbol_image,
+  );
+  setCandidatePreview(
+    document.querySelector("#candidate-photo-preview"),
+    candidate.profile_image,
+  );
+  setCandidatePreview(
+    document.querySelector("#candidate-symbol-preview"),
+    candidate.symbol_image,
+  );
+  form.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+document.querySelector("#candidate-election-select").addEventListener("change", async (event) => {
+  clearCandidateForm();
+  await loadManagedCandidates(event.currentTarget.value);
+});
+
+document.querySelector("#candidate-photo-file").addEventListener("change", (event) => {
+  previewCandidateFile(
+    event.currentTarget,
+    document.querySelector("#candidate-photo-preview"),
+    document.querySelector("#candidate-management-message"),
+  );
+});
+
+document.querySelector("#candidate-symbol-file").addEventListener("change", (event) => {
+  previewCandidateFile(
+    event.currentTarget,
+    document.querySelector("#candidate-symbol-preview"),
+    document.querySelector("#candidate-management-message"),
+  );
+});
+
+document.querySelector("#cancel-candidate-edit").addEventListener("click", clearCandidateForm);
+
+document.querySelector("#candidate-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const electionId = document.querySelector("#candidate-election-select").value;
+  const candidateId = document.querySelector("#candidate-edit-id").value;
+  const message = document.querySelector("#candidate-management-message");
+  const form = event.currentTarget;
+  const formData = new FormData(form);
+  const payload = {};
+  for (const [key, value] of formData.entries()) {
+    if (key !== "candidate_id" && key !== "photo" && key !== "symbol_image") {
+      payload[key] = value;
+    }
+  }
+  const photo = document.querySelector("#candidate-photo-file").files[0];
+  const symbolImage = document.querySelector("#candidate-symbol-file").files[0];
+  let savedCandidate = null;
+  try {
+    savedCandidate = await api(
+      candidateId
+        ? `/api/elections/${encodeURIComponent(electionId)}/candidates/${encodeURIComponent(candidateId)}`
+        : `/api/elections/${encodeURIComponent(electionId)}/candidates`,
+      {
+        method: candidateId ? "PATCH" : "POST",
+        body: JSON.stringify(payload),
+      },
+    );
+    if (photo) {
+      const upload = new FormData();
+      upload.append("file", photo);
+      savedCandidate = await api(
+        `/api/elections/${encodeURIComponent(electionId)}/candidates/${encodeURIComponent(savedCandidate.id)}/photo`,
+        { method: "POST", body: upload },
+      );
+    }
+    if (symbolImage) {
+      const upload = new FormData();
+      upload.append("file", symbolImage);
+      savedCandidate = await api(
+        `/api/elections/${encodeURIComponent(electionId)}/candidates/${encodeURIComponent(savedCandidate.id)}/symbol-image`,
+        { method: "POST", body: upload },
+      );
+    }
+    clearCandidateForm();
+    await loadManagedCandidates(electionId);
+    setMessage(message, "Candidate saved. Review the details and approve when ready.");
+  } catch (error) {
+    setMessage(
+      message,
+      savedCandidate
+        ? `Candidate details were saved, but an image upload failed: ${error.message}`
+        : error.message,
+      true,
+    );
+    if (savedCandidate) {
+      document.querySelector("#candidate-edit-id").value = savedCandidate.id;
+      await loadManagedCandidates(electionId, true);
+    }
+  }
+});
+
+async function removeCandidateImage(asset) {
+  const electionId = document.querySelector("#candidate-election-select").value;
+  const candidateId = document.querySelector("#candidate-edit-id").value;
+  if (!candidateId) return;
+  try {
+    await api(
+      `/api/elections/${encodeURIComponent(electionId)}/candidates/${encodeURIComponent(candidateId)}/${asset}`,
+      { method: "DELETE" },
+    );
+    const isPhoto = asset === "photo";
+    const preview = document.querySelector(
+      isPhoto ? "#candidate-photo-preview" : "#candidate-symbol-preview",
+    );
+    setCandidatePreview(preview, "");
+    document.querySelector(isPhoto ? "#candidate-photo-file" : "#candidate-symbol-file").value = "";
+    document.querySelector(
+      isPhoto ? "#remove-candidate-photo" : "#remove-candidate-symbol",
+    ).classList.add("hidden");
+    await loadManagedCandidates(electionId, true);
+  } catch (error) {
+    setMessage(document.querySelector("#candidate-management-message"), error.message, true);
+  }
+}
+
+document.querySelector("#remove-candidate-photo").addEventListener("click", () => {
+  removeCandidateImage("photo");
+});
+
+document.querySelector("#remove-candidate-symbol").addEventListener("click", () => {
+  removeCandidateImage("symbol-image");
+});
 
 document.querySelector("#show-register").addEventListener("click", () => showView("register"));
 document.querySelector("#show-login").addEventListener("click", () => showView("login"));
@@ -632,14 +1178,15 @@ document.querySelector("#register-form").addEventListener("submit", async (event
 
 document.querySelector("#officer-election-form").addEventListener("submit", async (event) => {
   event.preventDefault();
+  const form = event.currentTarget;
   const message = document.querySelector("#officer-message");
   setMessage(message, "");
-  const formData = Object.fromEntries(new FormData(event.currentTarget));
+  const formData = Object.fromEntries(new FormData(form));
   try {
     formData.start_time = new Date(formData.start_time).toISOString();
     formData.end_time = new Date(formData.end_time).toISOString();
     await api("/api/elections", { method: "POST", body: JSON.stringify(formData) });
-    event.currentTarget.reset();
+    form.reset();
     await loadOfficerDashboard();
   } catch (error) {
     setMessage(message, error.message, true);
@@ -653,7 +1200,9 @@ document.querySelector("#theme-toggle").addEventListener("click", () => {
   setTheme(nextTheme);
 });
 document.querySelector("#admin-button").addEventListener("click", loadAdministration);
+document.querySelector("#manage-elections-button").addEventListener("click", loadOfficerDashboard);
 document.querySelector("#admin-back-button").addEventListener("click", () => showView("dashboard"));
+document.querySelector("#officer-back-admin").addEventListener("click", loadAdministration);
 document.querySelector("#organization-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const message = document.querySelector("#admin-message");

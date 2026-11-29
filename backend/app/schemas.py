@@ -38,6 +38,11 @@ class CandidateResponse(BaseModel):
     biography: str
     manifesto: str
     profile_image: str | None
+    symbol: str | None = None
+    symbol_image: str | None = None
+    department: str | None = None
+    class_name: str | None = None
+    is_approved: bool = False
 
 
 class BallotRequest(BaseModel):
@@ -54,6 +59,11 @@ class ResultCandidate(BaseModel):
     candidate_name: str
     position: str
     votes: int
+    profile_image: str | None = None
+    symbol: str | None = None
+    symbol_image: str | None = None
+    department: str | None = None
+    class_name: str | None = None
 
 
 class ElectionResults(BaseModel):
@@ -97,6 +107,19 @@ class CandidateCreate(BaseModel):
     position: str = Field(min_length=2, max_length=200)
     biography: str = ""
     manifesto: str = ""
+    symbol: str | None = Field(default=None, max_length=80)
+    department: str | None = Field(default=None, max_length=200)
+    class_name: str | None = Field(default=None, max_length=100)
+
+
+class CandidateUpdate(BaseModel):
+    full_name: str | None = Field(default=None, min_length=2, max_length=200)
+    position: str | None = Field(default=None, min_length=2, max_length=200)
+    biography: str | None = None
+    manifesto: str | None = None
+    symbol: str | None = Field(default=None, max_length=80)
+    department: str | None = Field(default=None, max_length=200)
+    class_name: str | None = Field(default=None, max_length=100)
 
 
 class PasswordResetRequest(BaseModel):

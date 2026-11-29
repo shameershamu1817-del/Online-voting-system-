@@ -7,24 +7,22 @@ This is a demo/starting point, not a certified election system. Do not use it
 for legally binding or high-stakes elections without an independent security,
 privacy, accessibility, and operational review.
 
-## Development demo
+## Development setup
 
-Seed fictional development accounts, an active election, and a completed
-sample election with fictional ballots and results:
+Seed the development organization and administrator accounts:
 
 ```powershell
 cd backend
 python -m app.seed
 ```
 
-The development password is `DemoOnly!2026`. Demo accounts include:
+The development password is `DemoOnly!2026`. Development accounts include:
 
 - `admin@votex-demo.com` — super administrator
 - `officer@votex-demo.com` — election officer
-- `candidate@votex-demo.com` — candidate
-- `voter01@votex-demo.com` through `voter20@votex-demo.com` — voters
 
 Never use the demo credentials outside a local development environment.
+The seed does not create elections, candidates, voters, ballots, or results.
 
 ## Run locally
 
@@ -37,9 +35,8 @@ Never use the demo credentials outside a local development environment.
    pip install -r requirements.txt
    ```
 
-2. Copy the supplied `votex.db` into `online-voting-system\backend\`, or set
-   `DATABASE_URL` to its absolute SQLite path. The app expects the schema in the
-   supplied database; it does not create or migrate tables automatically.
+2. Set `DATABASE_URL` to the database you intend to use. The application creates
+   missing tables and applies additive migrations at startup.
 
 3. Copy `.env.example` to `.env` and set `JWT_SECRET_KEY` to a long random value.
    For example:
@@ -48,7 +45,7 @@ Never use the demo credentials outside a local development environment.
    Copy-Item .env.example .env
    ```
 
-4. Apply the one-vote-per-election database constraint:
+4. To apply migrations explicitly before starting the server:
 
    ```powershell
    cd backend
@@ -64,11 +61,14 @@ Never use the demo credentials outside a local development environment.
 6. Open <http://127.0.0.1:8000>. API documentation is at
    <http://127.0.0.1:8000/docs>.
 
-The development seed creates demo accounts. Voter registration is available for
-an existing organization slug. Password verification accepts Argon2 or bcrypt
-hashes. Signed-in members of an election's organization can view its aggregate
-results only after it is marked `closed`; turnout is calculated from eligible
-voter records.
+Voter registration is available for an existing organization slug. Election
+officers can add candidates to a draft, review, or scheduled election, upload
+JPEG/PNG/WebP photos and optional symbol images (up to 2 MB each), and assign
+symbols that are unique within that election. Candidate images are stored as
+binary data on the candidate row in the configured database. Existing vote
+records prevent candidate deletion, and candidate details lock when voting
+starts. Aggregate results become available only after the election officer
+publishes them.
 
 ## Deploy a free demo on Render
 
@@ -76,19 +76,21 @@ The included `render.yaml` creates a free Docker web service. In Render, choose
 **New → Blueprint**, connect this repository, and deploy. The service URL serves
 both the frontend and API; API documentation is at `/docs`.
 
-This Blueprint seeds fictional demo accounts and uses SQLite on ephemeral
-storage. Free services can sleep, and their local data can be lost on restart or
-redeploy. Use only the documented demo credentials and fictional data—never
-real voters, passwords, or elections. For persistent data or any real election,
-configure a managed database and obtain an independent security and operational
-review first.
+This Blueprint uses SQLite in the container without a persistent disk. Data,
+including candidate photos and ballots, can be lost on restart or redeploy.
+Do not use this configuration for real voters or elections. Configure durable
+database/storage and obtain an independent security, privacy, accessibility,
+and operational review before using the system for a college election.
 
 ## Included functionality
 
 - Login using an existing account.
-- Browse all elections and approved candidates for the user's organization.
-- View candidate biographies and manifestos, plus aggregate results and turnout
-  for closed elections.
+- Browse elections and approved candidate profiles, including photos, symbols,
+  department/class, biographies, and manifestos.
+- Manage candidates through the election-office panel, including approval,
+  editing, removal before voting, and image uploads.
+- View bar and pie charts based on actual ballot counts only after results are
+  officially published.
 - Submit one ballot per voter per election while the election is active and
   within its configured time window.
 

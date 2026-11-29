@@ -88,6 +88,7 @@
 
       <section id="admin-view" class="dashboard hidden">
         <button id="admin-back-button" class="back-button" type="button">← Voter dashboard</button>
+        <button id="manage-elections-button" class="button button-secondary" type="button">Election and candidate management</button>
         <div class="dashboard-heading">
           <div>
             <p class="eyebrow">SYSTEM ADMINISTRATION</p>
@@ -115,6 +116,7 @@
       </section>
 
       <section id="officer-view" class="dashboard hidden">
+        <button id="officer-back-admin" class="back-button hidden" type="button">← Control center</button>
         <div class="dashboard-heading">
           <div>
             <p class="eyebrow">ELECTION MANAGEMENT</p>
@@ -139,6 +141,74 @@
             <div id="officer-election-list" class="admin-list"></div>
           </article>
         </div>
+        <article class="panel admin-panel candidate-management-panel">
+          <div class="management-heading">
+            <div>
+              <p class="eyebrow">CANDIDATE ROSTER</p>
+              <h2>Manage candidates</h2>
+              <p class="muted">Add real student details, review profiles, and assign one unique symbol per election.</p>
+            </div>
+          </div>
+          <label for="candidate-election-select">Election</label>
+          <select id="candidate-election-select" aria-label="Select an election to manage candidates">
+            <option value="">Select an election</option>
+          </select>
+          <p id="candidate-management-message" class="message" role="status"></p>
+          <div id="candidate-management-list" class="candidate-management-list"></div>
+          <form id="candidate-form" class="candidate-form hidden">
+            <input id="candidate-edit-id" name="candidate_id" type="hidden">
+            <h3 id="candidate-form-title">Add a candidate</h3>
+            <div class="candidate-form-fields">
+              <label>Student name
+                <input name="full_name" maxlength="200" autocomplete="off" required>
+              </label>
+              <label>Position
+                <input name="position" maxlength="200" placeholder="e.g. President" required>
+              </label>
+              <label>Candidate symbol
+                <input name="symbol" list="candidate-symbol-options" maxlength="80" placeholder="Choose or enter a unique symbol" required>
+                <datalist id="candidate-symbol-options">
+                  <option value="🌟 Star"></option>
+                  <option value="🌳 Tree"></option>
+                  <option value="🦁 Lion"></option>
+                  <option value="🏏 Cricket Bat"></option>
+                  <option value="🚲 Bicycle"></option>
+                  <option value="🪷 Lotus"></option>
+                  <option value="⚽ Football"></option>
+                  <option value="🕊️ Dove"></option>
+                </datalist>
+              </label>
+              <label>Department (optional)
+                <input name="department" maxlength="200">
+              </label>
+              <label>Class (optional)
+                <input name="class_name" maxlength="100">
+              </label>
+              <div class="candidate-upload-field">
+                <label for="candidate-photo-file">Photo (JPEG, PNG, or WebP; up to 2 MB)</label>
+                <input id="candidate-photo-file" name="photo" type="file" accept="image/jpeg,image/png,image/webp">
+                <img id="candidate-photo-preview" class="candidate-image-preview hidden" alt="Candidate photo preview">
+                <button id="remove-candidate-photo" class="text-button hidden" type="button">Remove current photo</button>
+              </div>
+              <div class="candidate-upload-field">
+                <label for="candidate-symbol-file">Custom symbol image (optional; up to 2 MB)</label>
+                <input id="candidate-symbol-file" name="symbol_image" type="file" accept="image/jpeg,image/png,image/webp">
+                <img id="candidate-symbol-preview" class="symbol-image-preview hidden" alt="Candidate symbol preview">
+                <button id="remove-candidate-symbol" class="text-button hidden" type="button">Remove current symbol image</button>
+              </div>
+              <label class="candidate-form-wide">Introduction / biography
+                <textarea name="biography" maxlength="5000" rows="3"></textarea>
+              </label>
+              <label class="candidate-form-wide">Manifesto
+                <textarea name="manifesto" maxlength="5000" rows="4"></textarea>
+              </label>
+            </div>
+            <div class="candidate-form-actions">
+              <button class="button button-primary" type="submit">Save candidate</button>
+              <button id="cancel-candidate-edit" class="button button-secondary" type="button">Clear form</button>
+            </div>
+          </form>
+        </article>
         <p id="officer-message" class="message" role="status"></p>
       </section>
 

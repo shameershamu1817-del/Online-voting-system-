@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, String, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, LargeBinary, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base
@@ -42,6 +42,9 @@ class Election(Base):
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"))
     election_type: Mapped[str] = mapped_column(String(50))
     status: Mapped[str] = mapped_column(String(50))
+    is_demo: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
     timezone: Mapped[str] = mapped_column(String(50))
     start_time: Mapped[datetime] = mapped_column(DateTime)
     end_time: Mapped[datetime] = mapped_column(DateTime)
@@ -60,6 +63,9 @@ class ElectionPosition(Base):
 
 class Candidate(Base):
     __tablename__ = "candidates"
+    __table_args__ = (
+        Index("uq_candidates_election_symbol", "election_id", "symbol", unique=True),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     election_id: Mapped[str] = mapped_column(ForeignKey("elections.id"))
@@ -69,6 +75,13 @@ class Candidate(Base):
     manifesto: Mapped[str] = mapped_column(Text)
     is_approved: Mapped[bool] = mapped_column(Boolean)
     profile_image: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    profile_image_data: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    profile_image_mime_type: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    symbol: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    symbol_image_data: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    symbol_image_mime_type: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    department: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    class_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime)
 
 

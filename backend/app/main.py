@@ -4,8 +4,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from fastapi import Depends, FastAPI, HTTPException, status
-from fastapi.responses import FileResponse
+from fastapi import Depends, FastAPI, File, HTTPException, UploadFile, status
+from fastapi.responses import FileResponse, Response
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from pydantic import BaseModel, Field
 
 from .db import Base, engine, get_db
+from .migrate import apply_migrations
 from .models import (
     AuditLog,
     BallotSelection,
@@ -30,6 +31,7 @@ from .schemas import (
     BallotRequest,
     CandidateCreate,
     CandidateResponse,
+    CandidateUpdate,
     ElectionCreate,
     ElectionLifecycle,
     ElectionResponse,
@@ -48,6 +50,14 @@ from .security import create_access_token, decode_access_token, password_context
 app = FastAPI(title="Votex Online Voting API", version="1.0.0")
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
 frontend_dir = Path(__file__).resolve().parents[2] / "frontend"
+MAX_CANDIDATE_IMAGE_BYTES = 2 * 1024 * 1024
+ALLOWED_IMAGE_SIGNATURES = {
+    "image/jpeg": lambda image: image.startswith(b"\xff\xd8\xff"),
+    "image/png": lambda image: image.startswith(b"\x89PNG\r\n\x1a\n"),
+    "image/webp": lambda image: (
+        len(image) >= 12 and image.startswith(b"RIFF") and image[8:12] == b"WEBP"
+    ),
+}
 
 
 class EligibilityRequest(BaseModel):
@@ -56,9 +66,97 @@ class EligibilityRequest(BaseModel):
     voter_group: str | None = None
 
 
+async def read_candidate_image(image: UploadFile) -> tuple[bytes, str]:
+    mime_type = image.content_type or ""
+    signature_check = ALLOWED_IMAGE_SIGNATURES.get(mime_type)
+    if signature_check is None:
+        raise HTTPException(
+            status_code=415,
+            detail="Use a JPEG, PNG, or WebP image.",
+        )
+    content = await image.read(MAX_CANDIDATE_IMAGE_BYTES + 1)
+    await image.close()
+    if not content:
+        raise HTTPException(status_code=422, detail="The selected image is empty.")
+    if len(content) > MAX_CANDIDATE_IMAGE_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail="Candidate images must be 2 MB or smaller.",
+        )
+    if not signature_check(content):
+        raise HTTPException(
+            status_code=415,
+            detail="The image contents do not match the selected file type.",
+        )
+    return content, mime_type
+
+
+def candidate_image_url(candidate: Candidate, asset: str) -> str | None:
+    if asset == "photo":
+        if candidate.profile_image_data:
+            return (
+                f"/api/elections/{candidate.election_id}/candidates/"
+                f"{candidate.id}/photo"
+            )
+        return candidate.profile_image
+    if candidate.symbol_image_data:
+        return (
+            f"/api/elections/{candidate.election_id}/candidates/"
+            f"{candidate.id}/symbol-image"
+        )
+    return None
+
+
+def candidate_response(candidate: Candidate) -> CandidateResponse:
+    return CandidateResponse(
+        id=candidate.id,
+        full_name=candidate.full_name,
+        position=candidate.position,
+        biography=candidate.biography,
+        manifesto=candidate.manifesto,
+        profile_image=candidate_image_url(candidate, "photo"),
+        symbol=candidate.symbol,
+        symbol_image=candidate_image_url(candidate, "symbol"),
+        department=candidate.department,
+        class_name=candidate.class_name,
+        is_approved=candidate.is_approved,
+    )
+
+
+def require_editable_election(election: Election) -> None:
+    if election.is_demo:
+        raise HTTPException(status_code=404, detail="Election not found")
+    if election.status not in {"draft", "review", "scheduled"}:
+        raise HTTPException(
+            status_code=409,
+            detail="Candidate details cannot be changed after voting starts.",
+        )
+
+
+def ensure_symbol_available(
+    db: Session, election_id: str, symbol: str | None, exclude_candidate_id: str | None = None
+) -> str | None:
+    normalized_symbol = symbol.strip() if symbol else None
+    if not normalized_symbol:
+        return None
+    query = select(Candidate.id).where(
+        Candidate.election_id == election_id,
+        func.lower(Candidate.symbol) == normalized_symbol.lower(),
+    )
+    if exclude_candidate_id is not None:
+        query = query.where(Candidate.id != exclude_candidate_id)
+    if db.scalar(query) is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="That symbol is already assigned to another candidate in this election.",
+        )
+    return normalized_symbol
+
+
 @app.on_event("startup")
 def initialize_database() -> None:
     Base.metadata.create_all(bind=engine)
+    apply_migrations()
 
 
 def utc_now_naive() -> datetime:
@@ -178,10 +276,33 @@ def admin_stats(
     return {
         "organizations": db.scalar(select(func.count(Organization.id))) or 0,
         "users": db.scalar(select(func.count(User.id))) or 0,
-        "active_elections": db.scalar(select(func.count(Election.id)).where(Election.status == "active")) or 0,
-        "completed_elections": db.scalar(select(func.count(Election.id)).where(Election.status.in_(("closed", "published", "archived")))) or 0,
-        "eligible_voters": db.scalar(select(func.count(VoterEligibility.id)).where(VoterEligibility.status == "eligible")) or 0,
-        "ballots": db.scalar(select(func.count(BallotSubmission.id)).where(BallotSubmission.status == "accepted")) or 0,
+        "active_elections": db.scalar(
+            select(func.count(Election.id)).where(
+                Election.status == "active", Election.is_demo.is_(False)
+            )
+        ) or 0,
+        "completed_elections": db.scalar(
+            select(func.count(Election.id)).where(
+                Election.status.in_(("closed", "published", "archived")),
+                Election.is_demo.is_(False),
+            )
+        ) or 0,
+        "eligible_voters": db.scalar(
+            select(func.count(VoterEligibility.id))
+            .join(Election, Election.id == VoterEligibility.election_id)
+            .where(
+                VoterEligibility.status == "eligible",
+                Election.is_demo.is_(False),
+            )
+        ) or 0,
+        "ballots": db.scalar(
+            select(func.count(BallotSubmission.id))
+            .join(Election, Election.id == BallotSubmission.election_id)
+            .where(
+                BallotSubmission.status == "accepted",
+                Election.is_demo.is_(False),
+            )
+        ) or 0,
     }
 
 
@@ -314,7 +435,10 @@ def participation_history(
     rows = db.execute(
         select(BallotSubmission, Election)
         .join(Election, Election.id == BallotSubmission.election_id)
-        .where(BallotSubmission.voter_id == user.id)
+        .where(
+            BallotSubmission.voter_id == user.id,
+            Election.is_demo.is_(False),
+        )
         .order_by(BallotSubmission.submitted_at.desc())
     ).all()
     return [
@@ -387,7 +511,7 @@ def change_election_lifecycle(
 ) -> dict[str, str]:
     require_election_officer(user)
     election = db.get(Election, election_id)
-    if election is None or not can_access_election(user, election):
+    if election is None or election.is_demo or not can_access_election(user, election):
         raise HTTPException(status_code=404, detail="Election not found")
     transitions = {
         "draft": {"review"},
@@ -425,7 +549,9 @@ def change_election_lifecycle(
 def list_elections(
     user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ) -> list[ElectionResponse]:
-    query = select(Election).order_by(Election.start_time.desc())
+    query = select(Election).where(Election.is_demo.is_(False)).order_by(
+        Election.start_time.desc()
+    )
     if user.role != "super_admin":
         query = query.where(Election.organization_id == user.organization_id)
     elections = db.scalars(query).all()
@@ -460,7 +586,7 @@ def list_candidates(
     db: Session = Depends(get_db),
 ) -> list[CandidateResponse]:
     election = db.get(Election, election_id)
-    if election is None or not can_access_election(user, election):
+    if election is None or election.is_demo or not can_access_election(user, election):
         raise HTTPException(status_code=404, detail="Election not found")
     candidates = db.scalars(
         select(Candidate)
@@ -470,17 +596,28 @@ def list_candidates(
         )
         .order_by(Candidate.position, Candidate.full_name)
     ).all()
-    return [
-        CandidateResponse(
-            id=candidate.id,
-            full_name=candidate.full_name,
-            position=candidate.position,
-            biography=candidate.biography,
-            manifesto=candidate.manifesto,
-            profile_image=candidate.profile_image,
-        )
-        for candidate in candidates
-    ]
+    return [candidate_response(candidate) for candidate in candidates]
+
+
+@app.get(
+    "/api/elections/{election_id}/candidates/manage",
+    response_model=list[CandidateResponse],
+)
+def manage_candidates(
+    election_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[CandidateResponse]:
+    require_election_officer(user)
+    election = db.get(Election, election_id)
+    if election is None or election.is_demo or not can_access_election(user, election):
+        raise HTTPException(status_code=404, detail="Election not found")
+    candidates = db.scalars(
+        select(Candidate)
+        .where(Candidate.election_id == election_id)
+        .order_by(Candidate.position, Candidate.full_name)
+    ).all()
+    return [candidate_response(candidate) for candidate in candidates]
 
 
 @app.post("/api/elections/{election_id}/candidates", response_model=CandidateResponse, status_code=status.HTTP_201_CREATED)
@@ -494,8 +631,8 @@ def create_candidate(
     election = db.get(Election, election_id)
     if election is None or not can_access_election(user, election):
         raise HTTPException(status_code=404, detail="Election not found")
-    if election.status not in {"draft", "review", "scheduled"}:
-        raise HTTPException(status_code=409, detail="Candidates cannot be changed after voting starts")
+    require_editable_election(election)
+    symbol = ensure_symbol_available(db, election_id, payload.symbol)
     now = utc_now_naive()
     candidate = Candidate(
         id=str(uuid4()),
@@ -505,19 +642,275 @@ def create_candidate(
         biography=payload.biography,
         manifesto=payload.manifesto,
         is_approved=False,
+        symbol=symbol,
+        department=payload.department.strip() if payload.department else None,
+        class_name=payload.class_name.strip() if payload.class_name else None,
         created_at=now,
     )
     db.add(candidate)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as error:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="That symbol is already assigned to another candidate in this election.",
+        ) from error
     db.refresh(candidate)
-    return CandidateResponse(
-        id=candidate.id,
-        full_name=candidate.full_name,
-        position=candidate.position,
-        biography=candidate.biography,
-        manifesto=candidate.manifesto,
-        profile_image=candidate.profile_image,
+    return candidate_response(candidate)
+
+
+@app.patch(
+    "/api/elections/{election_id}/candidates/{candidate_id}",
+    response_model=CandidateResponse,
+)
+def update_candidate(
+    election_id: str,
+    candidate_id: str,
+    payload: CandidateUpdate,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> CandidateResponse:
+    require_election_officer(user)
+    election = db.get(Election, election_id)
+    candidate = db.get(Candidate, candidate_id)
+    if (
+        election is None
+        or candidate is None
+        or candidate.election_id != election_id
+        or not can_access_election(user, election)
+    ):
+        raise HTTPException(status_code=404, detail="Candidate not found")
+    require_editable_election(election)
+    changes = payload.model_dump(exclude_unset=True)
+    for field in ("full_name", "position"):
+        if field in changes and (
+            changes[field] is None or not changes[field].strip()
+        ):
+            raise HTTPException(status_code=422, detail=f"Candidate {field} cannot be empty.")
+    if "symbol" in changes:
+        changes["symbol"] = ensure_symbol_available(
+            db, election_id, changes["symbol"], exclude_candidate_id=candidate_id
+        )
+    for field in ("full_name", "position", "department", "class_name", "symbol"):
+        if field in changes and isinstance(changes[field], str):
+            changes[field] = changes[field].strip() or None
+    for field, value in changes.items():
+        setattr(candidate, field, value)
+    try:
+        db.commit()
+    except IntegrityError as error:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="That symbol is already assigned to another candidate in this election.",
+        ) from error
+    db.refresh(candidate)
+    return candidate_response(candidate)
+
+
+@app.delete(
+    "/api/elections/{election_id}/candidates/{candidate_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_candidate(
+    election_id: str,
+    candidate_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    require_election_officer(user)
+    election = db.get(Election, election_id)
+    candidate = db.get(Candidate, candidate_id)
+    if (
+        election is None
+        or candidate is None
+        or candidate.election_id != election_id
+        or not can_access_election(user, election)
+    ):
+        raise HTTPException(status_code=404, detail="Candidate not found")
+    require_editable_election(election)
+    if db.scalar(
+        select(BallotSelection.id).where(BallotSelection.candidate_id == candidate.id).limit(1)
+    ) is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="This candidate has recorded votes and cannot be deleted.",
+        )
+    db.delete(candidate)
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.post(
+    "/api/elections/{election_id}/candidates/{candidate_id}/photo",
+    response_model=CandidateResponse,
+)
+async def upload_candidate_photo(
+    election_id: str,
+    candidate_id: str,
+    file: UploadFile = File(...),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> CandidateResponse:
+    require_election_officer(user)
+    election = db.get(Election, election_id)
+    candidate = db.get(Candidate, candidate_id)
+    if (
+        election is None
+        or candidate is None
+        or candidate.election_id != election_id
+        or not can_access_election(user, election)
+    ):
+        raise HTTPException(status_code=404, detail="Candidate not found")
+    require_editable_election(election)
+    image_data, mime_type = await read_candidate_image(file)
+    candidate.profile_image_data = image_data
+    candidate.profile_image_mime_type = mime_type
+    candidate.profile_image = None
+    db.commit()
+    return candidate_response(candidate)
+
+
+@app.delete(
+    "/api/elections/{election_id}/candidates/{candidate_id}/photo",
+    response_model=CandidateResponse,
+)
+def delete_candidate_photo(
+    election_id: str,
+    candidate_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> CandidateResponse:
+    require_election_officer(user)
+    election = db.get(Election, election_id)
+    candidate = db.get(Candidate, candidate_id)
+    if (
+        election is None
+        or candidate is None
+        or candidate.election_id != election_id
+        or not can_access_election(user, election)
+    ):
+        raise HTTPException(status_code=404, detail="Candidate not found")
+    require_editable_election(election)
+    candidate.profile_image = None
+    candidate.profile_image_data = None
+    candidate.profile_image_mime_type = None
+    db.commit()
+    return candidate_response(candidate)
+
+
+@app.post(
+    "/api/elections/{election_id}/candidates/{candidate_id}/symbol-image",
+    response_model=CandidateResponse,
+)
+async def upload_candidate_symbol_image(
+    election_id: str,
+    candidate_id: str,
+    file: UploadFile = File(...),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> CandidateResponse:
+    require_election_officer(user)
+    election = db.get(Election, election_id)
+    candidate = db.get(Candidate, candidate_id)
+    if (
+        election is None
+        or candidate is None
+        or candidate.election_id != election_id
+        or not can_access_election(user, election)
+    ):
+        raise HTTPException(status_code=404, detail="Candidate not found")
+    require_editable_election(election)
+    image_data, mime_type = await read_candidate_image(file)
+    candidate.symbol_image_data = image_data
+    candidate.symbol_image_mime_type = mime_type
+    db.commit()
+    return candidate_response(candidate)
+
+
+@app.delete(
+    "/api/elections/{election_id}/candidates/{candidate_id}/symbol-image",
+    response_model=CandidateResponse,
+)
+def delete_candidate_symbol_image(
+    election_id: str,
+    candidate_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> CandidateResponse:
+    require_election_officer(user)
+    election = db.get(Election, election_id)
+    candidate = db.get(Candidate, candidate_id)
+    if (
+        election is None
+        or candidate is None
+        or candidate.election_id != election_id
+        or not can_access_election(user, election)
+    ):
+        raise HTTPException(status_code=404, detail="Candidate not found")
+    require_editable_election(election)
+    candidate.symbol_image_data = None
+    candidate.symbol_image_mime_type = None
+    db.commit()
+    return candidate_response(candidate)
+
+
+def candidate_asset_response(
+    election_id: str,
+    candidate_id: str,
+    asset: str,
+    user: User,
+    db: Session,
+) -> Response:
+    election = db.get(Election, election_id)
+    candidate = db.get(Candidate, candidate_id)
+    if (
+        election is None
+        or candidate is None
+        or election.is_demo
+        or candidate.election_id != election_id
+        or not can_access_election(user, election)
+    ):
+        raise HTTPException(status_code=404, detail="Candidate not found")
+    if not candidate.is_approved and user.role not in {"election_officer", "super_admin"}:
+        raise HTTPException(status_code=404, detail="Candidate not found")
+    if asset == "photo":
+        image_data = candidate.profile_image_data
+        mime_type = candidate.profile_image_mime_type
+    else:
+        image_data = candidate.symbol_image_data
+        mime_type = candidate.symbol_image_mime_type
+    if image_data is None or mime_type is None:
+        raise HTTPException(status_code=404, detail="Candidate image not found")
+    return Response(
+        content=image_data,
+        media_type=mime_type,
+        headers={
+            "Cache-Control": "private, max-age=3600",
+            "X-Content-Type-Options": "nosniff",
+        },
     )
+
+
+@app.get("/api/elections/{election_id}/candidates/{candidate_id}/photo")
+def get_candidate_photo(
+    election_id: str,
+    candidate_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    return candidate_asset_response(election_id, candidate_id, "photo", user, db)
+
+
+@app.get("/api/elections/{election_id}/candidates/{candidate_id}/symbol-image")
+def get_candidate_symbol_image(
+    election_id: str,
+    candidate_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    return candidate_asset_response(election_id, candidate_id, "symbol", user, db)
 
 
 @app.post("/api/elections/{election_id}/candidates/{candidate_id}/approval")
@@ -530,10 +923,21 @@ def approve_candidate(
     require_election_officer(user)
     election = db.get(Election, election_id)
     candidate = db.get(Candidate, candidate_id)
-    if election is None or candidate is None or candidate.election_id != election_id:
+    if (
+        election is None
+        or election.is_demo
+        or candidate is None
+        or candidate.election_id != election_id
+    ):
         raise HTTPException(status_code=404, detail="Candidate not found")
     if not can_access_election(user, election):
         raise HTTPException(status_code=403, detail="Access denied")
+    require_editable_election(election)
+    if not candidate.symbol:
+        raise HTTPException(
+            status_code=409,
+            detail="Assign a unique candidate symbol before approving this candidate.",
+        )
     candidate.is_approved = True
     db.commit()
     return {"id": candidate.id, "status": "approved"}
@@ -549,7 +953,7 @@ def set_eligibility(
     require_election_officer(user)
     election = db.get(Election, election_id)
     voter = db.get(User, payload.voter_id)
-    if election is None or not can_access_election(user, election):
+    if election is None or election.is_demo or not can_access_election(user, election):
         raise HTTPException(status_code=404, detail="Election not found")
     if election.status not in {"draft", "review", "scheduled"}:
         raise HTTPException(status_code=409, detail="Eligibility cannot be changed after voting starts")
@@ -598,6 +1002,7 @@ def submit_ballot(
     now = utc_now_naive()
     if (
         election is None
+        or election.is_demo
         or not can_access_election(user, election)
         or election.status != "active"
         or now < election.start_time
@@ -710,11 +1115,12 @@ def election_results(
     db: Session = Depends(get_db),
 ) -> ElectionResults:
     election = db.get(Election, election_id)
-    if election is None or not can_access_election(user, election):
+    if election is None or election.is_demo or not can_access_election(user, election):
         raise HTTPException(status_code=404, detail="Election not found")
-    if election.status != "closed":
+    if election.status not in {"published", "archived"}:
         raise HTTPException(
-            status_code=409, detail="Results are available after the election closes"
+            status_code=409,
+            detail="Results are available after the election office publishes them.",
         )
     rows = db.execute(
         select(
@@ -722,6 +1128,12 @@ def election_results(
             Candidate.full_name,
             Candidate.position,
             func.count(BallotSelection.id),
+            Candidate.profile_image,
+            Candidate.profile_image_data,
+            Candidate.symbol,
+            Candidate.symbol_image_data,
+            Candidate.department,
+            Candidate.class_name,
         )
         .outerjoin(
             BallotSelection, BallotSelection.candidate_id == Candidate.id
@@ -730,7 +1142,17 @@ def election_results(
             Candidate.election_id == election_id,
             Candidate.is_approved.is_(True),
         )
-        .group_by(Candidate.id, Candidate.full_name, Candidate.position)
+        .group_by(
+            Candidate.id,
+            Candidate.full_name,
+            Candidate.position,
+            Candidate.profile_image,
+            Candidate.profile_image_data,
+            Candidate.symbol,
+            Candidate.symbol_image_data,
+            Candidate.department,
+            Candidate.class_name,
+        )
         .order_by(Candidate.position, Candidate.full_name)
     ).all()
     total_ballots = db.scalar(
@@ -761,6 +1183,19 @@ def election_results(
                 candidate_name=row[1],
                 position=row[2],
                 votes=row[3],
+                profile_image=(
+                    f"/api/elections/{election.id}/candidates/{row[0]}/photo"
+                    if row[5] is not None
+                    else row[4]
+                ),
+                symbol=row[6],
+                symbol_image=(
+                    f"/api/elections/{election.id}/candidates/{row[0]}/symbol-image"
+                    if row[7] is not None
+                    else None
+                ),
+                department=row[8],
+                class_name=row[9],
             )
             for row in rows
         ],
