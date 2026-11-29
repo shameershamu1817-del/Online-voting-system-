@@ -9,9 +9,11 @@ const views = {
   receipt: document.querySelector("#receipt-view"),
 };
 const tokenKey = "votex_access_token";
+const themeKey = "votex_theme";
 let accessToken = sessionStorage.getItem(tokenKey);
 let currentElection = null;
 let currentUser = null;
+let countdownTimer = null;
 
 function showView(name) {
   Object.entries(views).forEach(([key, element]) => {
@@ -41,6 +43,11 @@ async function api(path, options = {}) {
 function signOut() {
   accessToken = null;
   currentUser = null;
+  if (countdownTimer !== null) {
+    window.clearInterval(countdownTimer);
+    countdownTimer = null;
+  }
+  closeVoteConfirmation();
   sessionStorage.removeItem(tokenKey);
   document.querySelector("#user-name").textContent = "";
   document.querySelector("#logout-button").classList.add("hidden");
@@ -55,6 +62,58 @@ function formatDate(value) {
   }).format(new Date(value));
 }
 
+function setTheme(theme) {
+  const isDark = theme === "dark";
+  document.documentElement.dataset.theme = isDark ? "dark" : "light";
+  const button = document.querySelector("#theme-toggle");
+  button.textContent = isDark ? "Light mode" : "Dark mode";
+  button.setAttribute("aria-label", `Switch to ${isDark ? "light" : "dark"} mode`);
+  button.setAttribute("aria-pressed", String(isDark));
+}
+
+function initializeTheme() {
+  const savedTheme = localStorage.getItem(themeKey);
+  const prefersDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches;
+  setTheme(savedTheme || (prefersDark ? "dark" : "light"));
+}
+
+function formatCountdown(milliseconds) {
+  const totalSeconds = Math.max(0, Math.floor(milliseconds / 1000));
+  const days = Math.floor(totalSeconds / 86400);
+  const hours = Math.floor((totalSeconds % 86400) / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const parts = [];
+  if (days) parts.push(`${days}d`);
+  if (hours || days) parts.push(`${hours}h`);
+  if (minutes || hours || days) parts.push(`${minutes}m`);
+  parts.push(`${seconds}s`);
+  return parts.join(" ");
+}
+
+function updateElectionCountdowns() {
+  document.querySelectorAll(".election-countdown").forEach((element) => {
+    const status = element.dataset.status;
+    const startTime = Date.parse(element.dataset.startTime);
+    const endTime = Date.parse(element.dataset.endTime);
+    if (status === "scheduled" && Number.isFinite(startTime)) {
+      const remaining = startTime - Date.now();
+      element.textContent = remaining > 0
+        ? `Opens in ${formatCountdown(remaining)}`
+        : "Starting soon · waiting for the election office";
+    } else if (status === "active" && Number.isFinite(endTime)) {
+      const remaining = endTime - Date.now();
+      element.textContent = remaining > 0
+        ? `Voting closes in ${formatCountdown(remaining)}`
+        : "Voting window ended · awaiting official closure";
+    } else if (status === "closed") {
+      element.textContent = "Election closed · final results below";
+    } else {
+      element.textContent = "Election schedule unavailable";
+    }
+  });
+}
+
 async function loadElections() {
   const list = document.querySelector("#election-list");
   const message = document.querySelector("#dashboard-message");
@@ -63,6 +122,9 @@ async function loadElections() {
   try {
     const elections = await api("/api/elections");
     renderElectionSummary(elections);
+    if (countdownTimer !== null) window.clearInterval(countdownTimer);
+    updateElectionCountdowns();
+    countdownTimer = window.setInterval(updateElectionCountdowns, 1000);
     if (!elections.length) {
       const empty = document.createElement("div");
       empty.className = "empty-state";
@@ -118,20 +180,36 @@ function createElectionCard(election) {
   const dates = document.createElement("div");
   dates.className = "election-meta";
   dates.textContent = `Voting: ${formatDate(election.start_time)} – ${formatDate(election.end_time)}`;
+  const countdown = document.createElement("p");
+  countdown.className = "election-countdown";
+  countdown.dataset.status = election.status;
+  countdown.dataset.startTime = election.start_time;
+  countdown.dataset.endTime = election.end_time;
+  countdown.setAttribute("aria-live", "off");
   const button = document.createElement("button");
   button.className = "button button-primary card-action";
   button.type = "button";
+  const startTime = Date.parse(election.start_time);
+  const endTime = Date.parse(election.end_time);
   if (election.has_voted) {
     button.textContent = "Ballot submitted";
     button.disabled = true;
-  } else if (election.status !== "active") {
-    button.textContent = election.status === "closed" ? "Voting closed" : "Not open yet";
+  } else if (
+    election.status !== "active"
+    || Date.now() < startTime
+    || Date.now() > endTime
+  ) {
+    button.textContent = election.status === "closed"
+      ? "Voting closed"
+      : Date.now() > endTime
+        ? "Voting window ended"
+        : "Not open yet";
     button.disabled = true;
   } else {
     button.textContent = "View ballot  →";
     button.addEventListener("click", () => openBallot(election));
   }
-  card.append(top, title, description, dates, button);
+  card.append(top, title, description, dates, countdown, button);
   const information = document.createElement("div");
   information.className = "election-information";
   information.setAttribute("aria-live", "polite");
@@ -232,6 +310,7 @@ function renderElectionResults(container, results) {
     heading.textContent = position;
     group.append(heading);
     const highestVotes = Math.max(...candidates.map((candidate) => candidate.votes));
+    const positionVotes = candidates.reduce((total, candidate) => total + candidate.votes, 0);
     const leaders = candidates.filter((candidate) => candidate.votes === highestVotes);
     candidates.forEach((candidate) => {
       const row = document.createElement("div");
@@ -246,7 +325,22 @@ function renderElectionResults(container, results) {
       }
       const count = document.createElement("span");
       count.textContent = `${candidate.votes} ${candidate.votes === 1 ? "vote" : "votes"}`;
-      row.append(name, count);
+      const summary = document.createElement("div");
+      summary.className = "result-candidate-summary";
+      summary.append(name, count);
+      const meter = document.createElement("div");
+      meter.className = "vote-meter";
+      meter.setAttribute("role", "progressbar");
+      meter.setAttribute("aria-label", `${candidate.candidate_name} vote share`);
+      meter.setAttribute("aria-valuemin", "0");
+      meter.setAttribute("aria-valuemax", "100");
+      const share = positionVotes ? candidate.votes / positionVotes * 100 : 0;
+      meter.setAttribute("aria-valuenow", String(Math.round(share)));
+      const fill = document.createElement("span");
+      fill.className = "vote-meter-fill";
+      fill.style.width = `${share}%`;
+      meter.append(fill);
+      row.append(summary, meter);
       group.append(row);
     });
     container.append(group);
@@ -297,18 +391,69 @@ function createPositionCard(position, nominees) {
     input.name = `position-${position}`;
     input.value = candidate.id;
     input.required = true;
+    input.addEventListener("change", () => {
+      section.querySelectorAll(".candidate-option").forEach((option) => {
+        option.classList.toggle("selected", option.contains(input) && input.checked);
+      });
+    });
+    const avatar = document.createElement("span");
+    avatar.className = "candidate-avatar";
+    avatar.setAttribute("aria-hidden", "true");
+    avatar.textContent = candidate.full_name
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((part) => part.charAt(0))
+      .join("")
+      .toUpperCase();
     const content = document.createElement("span");
+    content.className = "candidate-copy";
     const name = document.createElement("span");
     name.className = "candidate-name";
     name.textContent = candidate.full_name;
     const details = document.createElement("span");
     details.className = "candidate-details";
-    details.textContent = [candidate.biography, candidate.manifesto].filter(Boolean).join(" — ");
-    content.append(name, details);
-    label.append(input, content);
+    details.textContent = candidate.biography || "No biography provided.";
+    const manifesto = document.createElement("span");
+    manifesto.className = "candidate-details candidate-manifesto";
+    manifesto.textContent = `Manifesto: ${candidate.manifesto || "No manifesto provided."}`;
+    content.append(name, details, manifesto);
+    label.append(input, avatar, content);
     section.append(label);
   });
   return section;
+}
+
+function collectBallotSelections() {
+  const selections = {};
+  document.querySelectorAll("#position-list .position-card").forEach((section) => {
+    const position = section.querySelector(".position-title").textContent;
+    const selected = section.querySelector("input:checked");
+    if (selected) selections[position] = selected.value;
+  });
+  return selections;
+}
+
+function showVoteConfirmation() {
+  const summary = document.querySelector("#vote-confirmation-list");
+  summary.replaceChildren();
+  document.querySelectorAll("#position-list .position-card").forEach((section) => {
+    const selected = section.querySelector("input:checked");
+    if (!selected) return;
+    const item = document.createElement("li");
+    const position = document.createElement("span");
+    position.textContent = section.querySelector(".position-title").textContent;
+    const candidate = document.createElement("strong");
+    candidate.textContent = selected.closest(".candidate-option")
+      .querySelector(".candidate-name").textContent;
+    item.append(position, candidate);
+    summary.append(item);
+  });
+  document.querySelector("#vote-confirmation").showModal();
+}
+
+function closeVoteConfirmation() {
+  const dialog = document.querySelector("#vote-confirmation");
+  if (dialog.open) dialog.close();
 }
 
 document.querySelector("#login-form").addEventListener("submit", async (event) => {
@@ -336,27 +481,35 @@ document.querySelector("#login-form").addEventListener("submit", async (event) =
 document.querySelector("#ballot-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!currentElection) return;
+  showVoteConfirmation();
+});
+
+document.querySelector("#cancel-vote").addEventListener("click", closeVoteConfirmation);
+
+document.querySelector("#confirm-vote").addEventListener("click", async () => {
+  if (!currentElection) return;
   const error = document.querySelector("#ballot-error");
-  setMessage(error, "");
-  const selections = {};
-  document.querySelectorAll("#position-list .position-card").forEach((section) => {
-    const position = section.querySelector(".position-title").textContent;
-    const selected = section.querySelector("input:checked");
-    if (selected) selections[position] = selected.value;
-  });
   const button = document.querySelector("#submit-ballot");
+  const confirmationButton = document.querySelector("#confirm-vote");
+  setMessage(error, "");
   button.disabled = true;
+  confirmationButton.disabled = true;
+  confirmationButton.textContent = "Submitting…";
   try {
     const receipt = await api(`/api/elections/${encodeURIComponent(currentElection.id)}/ballots`, {
       method: "POST",
-      body: JSON.stringify({ selections }),
+      body: JSON.stringify({ selections: collectBallotSelections() }),
     });
+    closeVoteConfirmation();
     document.querySelector("#receipt-reference").textContent = receipt.reference;
     showView("receipt");
   } catch (requestError) {
+    closeVoteConfirmation();
     setMessage(error, requestError.message, true);
   } finally {
     button.disabled = false;
+    confirmationButton.disabled = false;
+    confirmationButton.textContent = "Confirm and submit";
   }
 });
 
@@ -494,6 +647,11 @@ document.querySelector("#officer-election-form").addEventListener("submit", asyn
 });
 
 document.querySelector("#logout-button").addEventListener("click", signOut);
+document.querySelector("#theme-toggle").addEventListener("click", () => {
+  const nextTheme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  localStorage.setItem(themeKey, nextTheme);
+  setTheme(nextTheme);
+});
 document.querySelector("#admin-button").addEventListener("click", loadAdministration);
 document.querySelector("#admin-back-button").addEventListener("click", () => showView("dashboard"));
 document.querySelector("#organization-form").addEventListener("submit", async (event) => {
@@ -513,6 +671,8 @@ document.querySelector("#receipt-done").addEventListener("click", async () => {
   showView("dashboard");
   await loadElections();
 });
+
+initializeTheme();
 
 if (accessToken) {
   startSession().catch(() => signOut());

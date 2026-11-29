@@ -14,6 +14,7 @@
         <span>votex</span>
       </a>
       <div class="topbar-right">
+        <button id="theme-toggle" class="button button-quiet theme-toggle" type="button" aria-label="Switch to dark mode" aria-pressed="false">Dark mode</button>
         <span id="user-name" class="user-name"></span>
         <button id="admin-button" class="button button-quiet hidden" type="button">Administration</button>
         <button id="logout-button" class="button button-quiet hidden" type="button">Sign out</button>
@@ -26,7 +27,7 @@
           <p class="eyebrow">YOUR VOICE. YOUR VOTE.</p>
           <h1>Make your choice<br><span>count.</span></h1>
           <p class="intro-copy">A clear, simple way to take part in your organization's elections.</p>
-          <div class="trust-note"><span class="status-dot"></span> Secure sign-in for registered voters</div>
+          <div class="trust-note"><span class="status-dot"></span> Sign in with your organization account</div>
         </div>
         <form id="login-form" class="panel login-panel">
           <div class="panel-heading">
@@ -78,7 +79,7 @@
             <h1>Your elections</h1>
             <p class="muted">Review the details and cast your ballot while voting is open.</p>
           </div>
-          <div class="dashboard-badge"><span class="status-dot"></span> Account verified</div>
+          <div class="dashboard-badge"><span class="status-dot"></span> Registered voter</div>
         </div>
         <p id="dashboard-message" class="message" role="status"></p>
         <div id="election-summary" class="election-summary" aria-live="polite"></div>
@@ -170,14 +171,26 @@
             <button id="submit-ballot" class="button button-primary" type="submit">Submit my ballot <span aria-hidden="true">→</span></button>
           </div>
         </form>
+        <dialog id="vote-confirmation" class="confirm-dialog" aria-labelledby="vote-confirmation-title">
+          <div class="confirm-dialog-card">
+            <p class="eyebrow">FINAL REVIEW</p>
+            <h2 id="vote-confirmation-title">Confirm your choices</h2>
+            <p class="muted">Your ballot can only be submitted once. Review your selections before continuing.</p>
+            <ul id="vote-confirmation-list" class="confirmation-list"></ul>
+            <div class="confirm-dialog-actions">
+              <button id="cancel-vote" class="button button-secondary" type="button">Go back</button>
+              <button id="confirm-vote" class="button button-primary" type="button">Confirm and submit</button>
+            </div>
+          </div>
+        </dialog>
       </section>
 
       <section id="receipt-view" class="receipt-view hidden">
         <div class="receipt-card panel">
           <div class="receipt-icon" aria-hidden="true">✓</div>
-          <p class="eyebrow">BALLOT RECEIVED</p>
-          <h1>Your vote has been recorded.</h1>
-          <p class="muted">Keep this confirmation reference for your records.</p>
+          <p class="eyebrow">SUBMISSION CONFIRMED</p>
+          <h1>Your ballot is in.</h1>
+          <p class="muted">Your selection was submitted. Keep this confirmation reference for your records.</p>
           <div class="reference-box">
             <span>Confirmation reference</span>
             <strong id="receipt-reference"></strong>
