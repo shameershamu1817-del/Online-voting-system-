@@ -63,10 +63,23 @@ Never use the demo credentials outside a local development environment.
 6. Open <http://127.0.0.1:8000>. API documentation is at
    <http://127.0.0.1:8000/docs>.
 
-Accounts must already exist in the database; user registration is intentionally
-not exposed. Password verification accepts Argon2 or bcrypt hashes. Election
-results are only available to election officers and super administrators after
-an election is marked `closed`.
+The development seed creates demo accounts. Voter registration is available for
+an existing organization slug. Password verification accepts Argon2 or bcrypt
+hashes. Election results are only available to election officers and super
+administrators after an election is marked `closed`.
+
+## Deploy a free demo on Render
+
+The included `render.yaml` creates a free Docker web service. In Render, choose
+**New → Blueprint**, connect this repository, and deploy. The service URL serves
+both the frontend and API; API documentation is at `/docs`.
+
+This Blueprint seeds fictional demo accounts and uses SQLite on ephemeral
+storage. Free services can sleep, and their local data can be lost on restart or
+redeploy. Use only the documented demo credentials and fictional data—never
+real voters, passwords, or elections. For persistent data or any real election,
+configure a managed database and obtain an independent security and operational
+review first.
 
 ## Included functionality
 
